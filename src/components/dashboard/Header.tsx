@@ -335,7 +335,7 @@ export function Header({
             </span>
             <span className={`status-chip ${statusChipClass}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
-              BACKEND {statusLabel}
+              PAPER API {statusLabel}
             </span>
           </div>
 
@@ -466,7 +466,7 @@ export function Header({
           </span>
           <span className={`status-chip shrink-0 ${statusChipClass}`}>
             <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
-            {statusLabel}
+            PAPER API {statusLabel}
           </span>
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { fetchMock, MockFrontendBackendError } = vi.hoisted(() => {
@@ -128,6 +128,33 @@ describe('authenticated Worker portfolio read contract', () => {
 
     expect(result.current.paperBalance).toBeNull();
     expect(result.current.endpointErrors.balanceError).toContain('equity_usdt');
+    unmount();
+  });
+
+  it('clears paper equity and marks unverified health unavailable after a failed refresh', async () => {
+    let degraded = false;
+    fetchMock.mockImplementation(async (route: string) => {
+      if (route === PAPER_DASHBOARD_ROUTES.health) return degraded ? {} : { status: 'ok' };
+      if (route === PAPER_DASHBOARD_ROUTES.portfolioSummary) {
+        if (degraded) throw new Error('Portfolio unavailable');
+        return { equity_usdt: 10000 };
+      }
+      return {};
+    });
+
+    const { result, unmount } = renderHook(() => useBackendStatus(60_000));
+    await waitFor(() => expect(result.current.paperBalance).toBe(10000));
+    expect(result.current.isConnected).toBe(true);
+    const lastHealthyAt = result.current.lastSuccessfulHealthAt;
+
+    degraded = true;
+    await act(() => result.current.refetch());
+
+    expect(result.current.isConnected).toBe(false);
+    expect(result.current.endpointErrors.healthError).toContain('unknown');
+    expect(result.current.lastSuccessfulHealthAt).toEqual(lastHealthyAt);
+    expect(result.current.paperBalance).toBeNull();
+    expect(result.current.endpointErrors.balanceError).toBe('Portfolio unavailable');
     unmount();
   });
 });

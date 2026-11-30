@@ -194,9 +194,12 @@ export function useBackendStatus(pollIntervalMs = 30000): UseBackendStatusResult
     if (healthResult.status === 'fulfilled') {
       const normalized = normalizeHealth(healthResult.value);
       setHealth(normalized);
-      setIsConnected(normalized.status === 'ok' || normalized.status === 'healthy' || normalized.status === 'unknown');
-      setError(null);
-      setLastSuccessfulHealthAt(new Date());
+      const healthy = normalized.status === 'ok' || normalized.status === 'healthy';
+      const healthError = healthy ? null : `Paper API health reported ${normalized.status}.`;
+      setIsConnected(healthy);
+      setError(healthError);
+      newErrors.healthError = healthError;
+      if (healthy) setLastSuccessfulHealthAt(new Date());
     } else {
       const healthErr = healthResult.reason instanceof Error
         ? healthResult.reason.message
@@ -213,6 +216,7 @@ export function useBackendStatus(pollIntervalMs = 30000): UseBackendStatusResult
         newErrors.balanceError = 'Worker portfolio summary did not report equity_usdt.';
       }
     } else {
+      setPaperBalance(null);
       const valuationError = portfolioResult.reason instanceof Error
         ? portfolioResult.reason.message
         : 'Failed to fetch portfolio valuation';
