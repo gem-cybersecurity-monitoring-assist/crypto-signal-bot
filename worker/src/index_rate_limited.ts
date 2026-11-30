@@ -15,13 +15,19 @@ export default {
     env: AgentContextEnv & SignalObservationEnv,
     ctx: ExecutionContext,
   ): Promise<Response> {
+    const path = new URL(request.url).pathname
+    // Management preflights return only CORS policy and must work during a D1 outage.
+    if (request.method === 'OPTIONS' && path.startsWith('/v1/management/')) {
+      return worker.fetch(request, env, ctx)
+    }
+
     const admission = await evaluateRequestAdmission(request, env)
     if (admission.status !== 'allowed') {
       return requestAdmissionFailureResponse(request, env, admission)
     }
 
     // Inspect persisted history after admission, before legacy schema/bootstrap writes.
-    if (new URL(request.url).pathname === SIGNAL_OBSERVATION_PATH) {
+    if (path === SIGNAL_OBSERVATION_PATH) {
       return handleSignalObservation(request, env)
     }
     return worker.fetch(request, env, ctx)
