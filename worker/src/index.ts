@@ -127,10 +127,13 @@ const safeRuntime = (env: Env) => ({
 // Audit
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function audit(env: Env, event: string, detail: unknown): Promise<void> {
+function auditStatement(env: Env, event: string, detail: unknown): D1PreparedStatement {
   const payload = typeof detail === 'string' ? detail : JSON.stringify(detail)
-  await env.DB.prepare('INSERT INTO audit_trail (event, detail) VALUES (?, ?)')
-    .bind(event, payload).run().catch(() => undefined)
+  return env.DB.prepare('INSERT INTO audit_trail (event, detail) VALUES (?, ?)').bind(event, payload)
+}
+
+async function audit(env: Env, event: string, detail: unknown): Promise<void> {
+  await auditStatement(env, event, detail).run().catch(() => undefined)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1092,24 +1095,46 @@ app.get('/exchange/bitget/base-funding-network', async (c) => {
 
 // ── SYSTEM CONFIG ─────────────────────────────────────────────────────────────
 
+app.use('/system/config', async (c, next) => {
+  c.header('Cache-Control', 'no-store')
+  if (!requireApiKey(c.env, c.req.raw)) return c.json({ error: 'Unauthorized', code: 401 }, 401)
+  return next()
+})
+
 app.get('/system/config', async (c) => {
-  const rows = await c.env.DB.prepare('SELECT key, value FROM system_config')
-    .all<{ key: string; value: string }>().catch(() => ({ results: [] }))
-  const config: Record<string, string> = {}
-  for (const row of rows.results ?? []) config[row.key] = row.value
-  return c.json({ config, ...safeRuntime(c.env), ts: ts() })
+  try {
+    const rows = await c.env.DB.prepare('SELECT key, value FROM system_config')
+      .all<{ key: string; value: string }>()
+    const config = Object.fromEntries((rows.results ?? []).map(({ key, value }) => [key, value]))
+    return c.json({ config, ...safeRuntime(c.env), ts: ts() })
+  } catch {
+    return c.json({ error: 'System configuration is unavailable.', code: 'SYSTEM_CONFIG_UNAVAILABLE' }, 503)
+  }
 })
 
 app.post('/system/config', async (c) => {
-  if (!requireApiKey(c.env, c.req.raw)) return c.json({ error: 'Unauthorized', code: 401 }, 401)
-  const body = await c.req.json().catch(() => ({})) as Record<string, string>
-  for (const [key, value] of Object.entries(body)) {
-    await c.env.DB.prepare(
-      'INSERT INTO system_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?, updated_at = CURRENT_TIMESTAMP'
-    ).bind(key, String(value), String(value)).run().catch(() => undefined)
+  const body: unknown = await c.req.json().catch(() => null)
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return c.json({ error: 'Expected a configuration object.', code: 'INVALID_SYSTEM_CONFIG' }, 400)
   }
-  await audit(c.env, 'system_config_update', body)
-  return c.json({ status: 'ok', updated: Object.keys(body).length, ts: ts() })
+
+  const entries = Object.entries(body)
+  if (entries.some(([key, value]) => !key.trim() || !['string', 'number', 'boolean'].includes(typeof value))) {
+    return c.json({ error: 'Configuration entries require a name and a scalar value.', code: 'INVALID_SYSTEM_CONFIG' }, 400)
+  }
+  if (entries.length === 0) return c.json({ status: 'ok', updated: 0, ts: ts() })
+
+  try {
+    const updateSql = 'INSERT INTO system_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?, updated_at = CURRENT_TIMESTAMP'
+    const writes = entries.map(([key, value]) => c.env.DB.prepare(updateSql).bind(key, String(value), String(value)))
+    await c.env.DB.batch([
+      ...writes,
+      auditStatement(c.env, 'system_config_update', { updated: entries.length }),
+    ])
+    return c.json({ status: 'ok', updated: entries.length, ts: ts() })
+  } catch {
+    return c.json({ error: 'System configuration is unavailable.', code: 'SYSTEM_CONFIG_UNAVAILABLE' }, 503)
+  }
 })
 
 // ── SAFETY BLOCKS (always 403 — hardcoded, cannot be overridden) ──────────────

@@ -6,6 +6,28 @@ Only Crypto Signal Bot is in scope. Do not integrate GEM Copy Center or other
 GEM repositories. Reuse the existing Azure workspace and free-first services;
 no new VM, Codespace, paid tier or unapproved costs.
 
+## Current checkpoint — 2026-11-30 (WAT)
+
+- Work continues in draft PR #295. The current changes protect the existing
+  system configuration endpoint: both reads and writes require the configured
+  operator key, and a single D1 batch commits settings and a count-only audit
+  record. Local D1 HTTP testing forced the audit insert to fail and verified
+  that neither configuration write persisted. Worker build, 169 Worker contract
+  tests, and paper and certification safety checks passed on Azure.
+- Production management returned HTTP 503 during D1 daily read exhaustion.
+  The draft includes additive indexes and tested rollback for the busiest audit,
+  market-history, and open-portfolio reads, bounded audit queries, and independent
+  readiness reporting during partial outages. These changes await production
+  deployment. Recheck management after the allowance resets and verify fewer
+  rows scanned after the approved index rollout.
+- The first mainnet pilot scope is Bitget only. BTCC is deferred from the pilot.
+  The legacy BTCC → Bitget paper configuration remains a separate runtime
+  contract. This scope does not authorize exchange writes or funded execution.
+- Finish CircleCI aggregate acceptance and protected independent approval on the
+  exact candidate before any guarded release. Read-only Bitget account
+  certification and native Base USDC account-specific deposit address verification
+  remain separate outstanding checks.
+
 ## Resume from the consolidated upstream branch
 
 - Repository: gem-cybersecurity-monitoring-assist/crypto-signal-bot.
@@ -102,9 +124,9 @@ no new VM, Codespace, paid tier or unapproved costs.
   do not promise returns or label simulation evidence as actual provider fills.
 
 ### P2: Provider and release certification dependencies
-- [ ] Verify current official BTCC supported API availability/contract; BTCC
-  remains intended primary, Bitget secondary. Do not guess endpoints or bypass
-  provider restrictions. Distinguish unsupported and unverified.
+- [ ] Keep the first mainnet pilot Bitget-only. Revisit BTCC separately when a
+  supported provider contract is confirmed. Distinguish unsupported and
+  unverified capabilities and use provider-supported access.
 - [ ] Recheck owner-managed credential metadata (prior check found no named
   certification entries in the designated store; do not assume absent elsewhere).
   Keep secret values out of Git, chat, logs, browser variables and artifacts.
