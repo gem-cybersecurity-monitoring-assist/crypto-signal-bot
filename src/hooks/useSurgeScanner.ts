@@ -32,6 +32,12 @@ export interface SurgeScannerStatus {
   config: SurgeScannerConfig;
 }
 
+export interface WorkerSurgeSummary {
+  source: 'worker';
+  trackedSymbols: string[];
+  recentEventCount: number;
+}
+
 const SURGE_ALERT_TYPES = new Set(['WATCHING', 'NORMAL_SURGE', 'STRONG_SURGE', 'STOP_LOSS_EXIT']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -61,6 +67,21 @@ function isSurgeScannerStatus(value: unknown): value is SurgeScannerStatus {
       (entry.position_pct === undefined || isFiniteNumber(entry.position_pct)) &&
       (entry.ref_age_minutes === undefined || isFiniteNumber(entry.ref_age_minutes)),
     );
+}
+
+function readWorkerSurgeSummary(value: unknown): WorkerSurgeSummary | null {
+  if (!isRecord(value) || typeof value.scanner_active !== 'boolean' ||
+      !Array.isArray(value.recent_surges) || !value.recent_surges.every(isRecord) ||
+      !Array.isArray(value.tracked_symbols) ||
+      !value.tracked_symbols.every((symbol) => typeof symbol === 'string')) {
+    return null;
+  }
+
+  return {
+    source: 'worker',
+    trackedSymbols: value.tracked_symbols,
+    recentEventCount: value.recent_surges.length,
+  };
 }
 
 const POLL_INTERVAL = 15_000; // 15 seconds
@@ -100,7 +121,7 @@ function playPing(type: 'surge' | 'stop_loss') {
 
 // ── Hook ──────────────────────────────────────────────────────────────────────
 export function useSurgeScanner(soundEnabled = true) {
-  const [status, setStatus] = useState<SurgeScannerStatus | null>(null);
+  const [status, setStatus] = useState<SurgeScannerStatus | WorkerSurgeSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -160,11 +181,16 @@ export function useSurgeScanner(soundEnabled = true) {
   const fetchStatus = useCallback(async () => {
     try {
       const next: unknown = await fetchBackendJson('/surge/status');
-      if (!isSurgeScannerStatus(next)) {
-        throw new Error('Surge scanner unavailable: the server returned an invalid status.');
+      if (isSurgeScannerStatus(next)) {
+        checkAlerts(next);
+        setStatus(next);
+      } else {
+        const summary = readWorkerSurgeSummary(next);
+        if (!summary) {
+          throw new Error('Surge scanner unavailable: the server returned an invalid status.');
+        }
+        setStatus(summary);
       }
-      checkAlerts(next);
-      setStatus(next);
       setError(null);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
