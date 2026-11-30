@@ -152,7 +152,7 @@ const Index = () => {
   const { guardian, isLoading: guardianLoading, refetch: refetchGuardian } = useGuardianStatus();
   const { portfolio, isLoading: portfolioLoading, error: portfolioError, refetch: refetchPortfolio } = usePortfolio();
   const { summary: earningsSummary, trades: earningsTrades, isLoading: earningsLoading, refetch: refetchEarnings } = useEarnings();
-  const { audit, isLoading: auditLoading, refetch: refetchAudit } = useAuditTrail();
+  const { audit, isLoading: auditLoading, error: auditError, refetch: refetchAudit } = useAuditTrail(30_000, operationsView === 'audit');
   const {
     status: consoleStatus, isLoading: consoleLoading, refetch: refetchConsole,
     submitTrade, toggleKillSwitch, setSignalOverride, cancelSignalOverride,
@@ -510,6 +510,7 @@ const Index = () => {
               <AuditTrailPanel
                 audit={audit}
                 isLoading={auditLoading}
+                error={auditError}
                 onRefetch={refetchAudit}
               />
             )}

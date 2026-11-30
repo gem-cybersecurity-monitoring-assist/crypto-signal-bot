@@ -1066,10 +1066,18 @@ app.get('/earnings/summary', async (c) => {
 // ── AUDIT TRAIL ───────────────────────────────────────────────────────────────
 
 app.get('/audit', async (c) => {
-  const limit = Math.min(n(c.req.query('limit'), 100), 500)
-  const rows  = await c.env.DB.prepare('SELECT * FROM audit_trail ORDER BY timestamp DESC LIMIT ?')
-    .bind(limit).all().catch(() => ({ results: [] }))
-  return c.json({ audit: rows.results ?? [], count: (rows.results ?? []).length, ts: ts() })
+  const requested = Number(c.req.query('limit'))
+  const limit = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, 500) : 100
+  try {
+    const query = requireApiKey(c.env, c.req.raw)
+      ? 'SELECT id, event, timestamp, detail FROM audit_trail ORDER BY timestamp DESC LIMIT ?'
+      : 'SELECT id, event, timestamp FROM audit_trail ORDER BY timestamp DESC LIMIT ?'
+    const rows = await c.env.DB.prepare(query).bind(limit).all()
+    const audit = rows.results ?? []
+    return c.json({ audit, count: audit.length, ts: ts() })
+  } catch {
+    return c.json({ error: 'Audit history is unavailable.', code: 'AUDIT_STORAGE_UNAVAILABLE' }, 503)
+  }
 })
 
 // Public network metadata only. Account addresses and credit require separate certification.

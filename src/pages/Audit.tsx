@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAuditTrail } from '@/hooks/useAuditTrail';
+import { AuditTrailPanel } from '@/components/dashboard/AuditTrailPanel';
 import { Button } from '@/components/ui/button';
 import {
   FileText,
@@ -36,7 +37,7 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default function Audit() {
-  const { audit, isLoading, refetch } = useAuditTrail(10000);
+  const { audit, isLoading, error, refetch } = useAuditTrail();
   const [tab, setTab] = useState<TabKey>('intents');
 
   const tabs: { key: TabKey; label: string; count: number }[] = [
@@ -71,6 +72,11 @@ export default function Audit() {
           </Button>
         </div>
 
+        {audit?.workerEvents || (error && !audit) ? (
+          <AuditTrailPanel audit={audit} isLoading={isLoading} error={error} workerEventLimit={100} />
+        ) : (
+          <>
+            {error && <p role="status" className="mb-4 text-sm text-warning">Audit refresh failed. Showing previously loaded history.</p>}
         {/* Tab Bar */}
         <div className="flex gap-1 mb-6">
           {tabs.map((t) => (
@@ -289,6 +295,8 @@ export default function Audit() {
           </>
         )}
 
+          </>
+        )}
         <p className="mt-6 text-center font-mono text-[10px] text-muted-foreground/60">
           PAPER MODE — All audit entries are from simulated paper trading
         </p>

@@ -172,3 +172,27 @@ describe('Audit page', () => {
     expect(screen.getByText('$97,500.50')).toBeInTheDocument();
   });
 });
+
+it('renders the Worker audit projection without inventing an order history', () => {
+  vi.mocked(useAuditTrail).mockReturnValue({
+    audit: {
+      intents: [], orders: [], risk_events: [], withdrawals: [],
+      workerEvents: [{ id: '1', event: 'paper_order', timestamp: 1732500000 }],
+    },
+    isLoading: false,
+    error: false,
+    refetch: vi.fn(),
+  });
+  render(<Audit />);
+  expect(screen.getByText('paper order')).toBeInTheDocument();
+  expect(screen.queryByText('No execution intents recorded yet')).not.toBeInTheDocument();
+});
+
+it('shows an unavailable audit history instead of an empty state', () => {
+  vi.mocked(useAuditTrail).mockReturnValue({
+    audit: null, isLoading: false, error: true, refetch: vi.fn(),
+  });
+  render(<Audit />);
+  expect(screen.getByRole('status')).toHaveTextContent('Audit history is unavailable.');
+  expect(screen.queryByText('No execution intents recorded yet')).not.toBeInTheDocument();
+});
