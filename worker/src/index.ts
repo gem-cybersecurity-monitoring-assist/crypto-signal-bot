@@ -17,6 +17,7 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { buildSignalFreshnessMetadata } from './signals/freshness.ts'
+import { readBitgetBaseFundingNetwork } from './live/adapters/bitget/v3/base-funding-evidence.ts'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -1010,6 +1011,16 @@ app.post('/guardian/trigger', async (c) => {
 })
 
 // ── SURGE SCANNER ─────────────────────────────────────────────────────────────
+
+// Public network metadata only. Account addresses and credit require separate certification.
+app.get('/exchange/bitget/base-funding-network', async (c) => {
+  try {
+    const network = await readBitgetBaseFundingNetwork()
+    return c.json({ provider: 'BITGET', ...network, accountAddressVerified: false })
+  } catch {
+    return c.json({ error: 'Bitget Base USDC network information is unavailable.' }, 502)
+  }
+})
 
 app.get('/surge/status', async (c) => {
   const rows = await c.env.DB.prepare(
