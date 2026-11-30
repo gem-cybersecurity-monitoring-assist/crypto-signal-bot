@@ -126,19 +126,21 @@ class TestReconciliationDiscrepancy:
         assert result.mode == "paper"
 
     @pytest.mark.asyncio
-    async def test_balance_drift_detected(self):
+    async def test_balance_drift_detected(self, monkeypatch):
         from backend.services.reconciliation.service import run_reconciliation
         import backend.services.reconciliation.service as recon_mod
         from backend.engine.pnl import reset_pnl_state
 
         reset_pnl_state()
         # Inject last report with different balance, same trade count
-        recon_mod._last_report = {
-            "usdt_balance": 9999.99,
+        monkeypatch.setattr(recon_mod, "_last_successful_report", {
+            "mode": "paper",
+            "observation_status": "observed",
+            "usdt_balance": 9999.98,
             "total_realized_pnl": 0.0,
-            "trade_count": 0,  # same as current (no new trades)
+            "trade_count": 0,
             "created_at": int(time.time()) - 300,
-        }
+        })
 
         from backend.config.loader import ExchangeConfig
         mock_cfg = ExchangeConfig(
@@ -154,7 +156,7 @@ class TestReconciliationDiscrepancy:
         ):
             result = await run_reconciliation()
 
-        # Default balance=10000, last_report=9999.99, drift > 0.01, no new trades → discrepancy
+        # Default balance=10000, last_report=9999.98, drift > 0.01, no new trades → discrepancy
         assert result.discrepancy_detected is True
         assert "drift" in (result.discrepancy_detail or "").lower()
 

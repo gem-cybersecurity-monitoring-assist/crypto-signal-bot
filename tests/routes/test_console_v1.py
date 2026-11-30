@@ -31,9 +31,16 @@ from backend.engine.coordinator import (
     SignalGateDenied,
 )
 from backend.engine.routing import ExecutionFailed
+from backend.logic import context
 from backend.logic.signal_engine import SignalRecord
 
 BASE = "/api/v1/console"
+GUARDIAN_HEADERS = {"X-API-Key": "test-guardian-operator"}
+
+
+@pytest.fixture
+def guardian_auth(monkeypatch):
+    monkeypatch.setattr(context, "BACKEND_API_KEY", GUARDIAN_HEADERS["X-API-Key"])
 
 
 # ---------------------------------------------------------------------------
@@ -338,6 +345,7 @@ class TestSignalReeval:
 # POST /kill-switch
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("guardian_auth")
 class TestKillSwitch:
     @pytest.mark.asyncio
     async def test_activate(self):
@@ -345,7 +353,7 @@ class TestKillSwitch:
             patch(_KS_ACTIVATE,  new=AsyncMock()),
             patch(_KS_AUDIT_ON,  new=AsyncMock()),
         ):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=GUARDIAN_HEADERS) as c:
                 resp = await c.post(f"{BASE}/kill-switch",
                                     json={"activate": True, "reason": "test halt"})
         assert resp.status_code == 200
@@ -358,7 +366,7 @@ class TestKillSwitch:
             patch(_KS_DEACTIVATE, new=AsyncMock()),
             patch(_KS_AUDIT_OFF,  new=AsyncMock()),
         ):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=GUARDIAN_HEADERS) as c:
                 resp = await c.post(f"{BASE}/kill-switch",
                                     json={"activate": False})
         assert resp.status_code == 200
@@ -370,18 +378,19 @@ class TestKillSwitch:
 # POST /guardian/reset
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("guardian_auth")
 class TestGuardianReset:
     @pytest.mark.asyncio
     async def test_reset_confirm_true(self):
         with patch(_RESET):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=GUARDIAN_HEADERS) as c:
                 resp = await c.post(f"{BASE}/guardian/reset", json={"confirm": True})
         assert resp.status_code == 200
         assert resp.json()["reset"] is True
 
     @pytest.mark.asyncio
     async def test_reset_confirm_false_returns_400(self):
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=GUARDIAN_HEADERS) as c:
             resp = await c.post(f"{BASE}/guardian/reset", json={"confirm": False})
         assert resp.status_code == 400
 
@@ -524,13 +533,14 @@ class TestCancelOrder:
 # POST /guardian/thresholds
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("guardian_auth")
 class TestUpdateThresholds:
     @pytest.mark.asyncio
     async def test_update_single_threshold(self):
         updated = _rt_thresholds(overridden=True)
         updated["max_drawdown_pct"] = 7.5
         with patch(_SET_RT, return_value=updated):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=GUARDIAN_HEADERS) as c:
                 resp = await c.post(f"{BASE}/guardian/thresholds",
                                     json={"max_drawdown_pct": 7.5})
         assert resp.status_code == 200
@@ -541,7 +551,7 @@ class TestUpdateThresholds:
     @pytest.mark.asyncio
     async def test_update_multiple_thresholds(self):
         with patch(_SET_RT, return_value=_rt_thresholds(overridden=True)):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=GUARDIAN_HEADERS) as c:
                 resp = await c.post(f"{BASE}/guardian/thresholds",
                                     json={"max_drawdown_pct": 8.0, "max_api_errors": 15})
         assert resp.status_code == 200
@@ -551,7 +561,7 @@ class TestUpdateThresholds:
     async def test_reset_to_defaults(self):
         defaults = _rt_thresholds(overridden=False)
         with patch(_RESET_RT, return_value=defaults):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=GUARDIAN_HEADERS) as c:
                 resp = await c.post(f"{BASE}/guardian/thresholds",
                                     json={"reset_to_defaults": True})
         assert resp.status_code == 200
@@ -562,20 +572,20 @@ class TestUpdateThresholds:
 
     @pytest.mark.asyncio
     async def test_empty_update_returns_422(self):
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=GUARDIAN_HEADERS) as c:
             resp = await c.post(f"{BASE}/guardian/thresholds", json={})
         assert resp.status_code == 422
 
     @pytest.mark.asyncio
     async def test_invalid_drawdown_pct_returns_422(self):
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=GUARDIAN_HEADERS) as c:
             resp = await c.post(f"{BASE}/guardian/thresholds",
                                 json={"max_drawdown_pct": 150.0})
         assert resp.status_code == 422
 
     @pytest.mark.asyncio
     async def test_zero_max_api_errors_returns_422(self):
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=GUARDIAN_HEADERS) as c:
             resp = await c.post(f"{BASE}/guardian/thresholds",
                                 json={"max_api_errors": 0})
         assert resp.status_code == 422

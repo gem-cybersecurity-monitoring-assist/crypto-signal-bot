@@ -215,7 +215,14 @@ async def test_evaluate_risk_approves_clean_state():
     """With clean portfolio (no lots, no losses, kill switch off) → approved=True."""
     from backend.services.risk_gate.service import evaluate_order as evaluate_risk
 
+    import time
+
     mock_ticker = _make_ticker(60000.0, change24h=0.5)
+    mock_ticker.stale = False
+    mock_ticker.market_data_mode = "live"
+    mock_ticker.symbol = "BTCUSDT"
+    mock_ticker.source = "test-provider"
+    mock_ticker.fetched_at = int(time.time())
 
     with patch("backend.services.risk_gate.service._get_price_fn", new_callable=AsyncMock, return_value=mock_ticker), \
          patch("backend.services.guardian_bot.service.is_kill_switch_active", return_value=False), \
