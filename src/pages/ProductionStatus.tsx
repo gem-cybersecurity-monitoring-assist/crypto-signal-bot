@@ -164,7 +164,12 @@ export default function ProductionStatus() {
     const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     setLoading(true);
     try {
-      const manifestRequest = fetchJson<ReleaseManifest>('/release.json', controller.signal);
+      const manifestRequest = fetchJson<ReleaseManifest>('/release.json', controller.signal).then((manifest) => {
+        if (typeof manifest.canonical_frontend_url !== 'string' || !manifest.canonical_frontend_url.trim()) {
+          throw new Error('/release.json is missing the canonical frontend URL');
+        }
+        return manifest;
+      });
       const attestationRequest = manifestRequest.catch(() => null).then((manifest) =>
         fetchJson<ReleaseAttestation>(manifest?.attestation_path ?? '/api/release-attestation', controller.signal, true),
       );
@@ -220,11 +225,11 @@ export default function ProductionStatus() {
     : management?.ok === true
       ? 'verified'
       : 'blocked';
-  const overallState: VerificationState = attestationState === 'verified' && managementState === 'verified'
+  const frontendState: VerificationState = release ? 'verified' : loading ? 'pending' : 'blocked';
+  const releaseChecks = [frontendState, attestationState, managementState];
+  const overallState: VerificationState = releaseChecks.every((state) => state === 'verified')
     ? 'verified'
-    : attestationState === 'blocked' || managementState === 'blocked'
-      ? 'blocked'
-      : 'pending';
+    : releaseChecks.includes('blocked') ? 'blocked' : 'pending';
 
   const probes = attestation?.probes ?? [];
   const invariants = attestation?.invariants ?? [];
@@ -258,7 +263,7 @@ export default function ProductionStatus() {
                   Canonical production evidence for Vercel, the migrated Cloudflare Worker, authenticated management, storage, Guardian state, execution hierarchy and permanent paper/testnet locks.
                 </p>
                 <p className="mt-2 font-mono text-[10px] text-muted-foreground">
-                  Auto-refresh 60s while visible · {attestation?.generated_at ? `attested ${new Date(attestation.generated_at).toLocaleString()}` : loading ? 'collecting runtime evidence…' : 'runtime evidence unavailable'}
+                  Auto-refresh 60s while visible · {attestation?.generated_at ? `Worker checked ${new Date(attestation.generated_at).toLocaleString()}` : loading ? 'collecting runtime evidence…' : 'runtime evidence unavailable'}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -279,7 +284,7 @@ export default function ProductionStatus() {
         </section>
 
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <StatusTile label="Frontend" value={frontendUrl.replace('https://', '')} detail="Canonical Vercel production alias" state={release ? 'verified' : 'pending'} />
+          <StatusTile label="Frontend" value={frontendUrl.replace('https://', '')} detail="Canonical Vercel production alias" state={frontendState} />
           <StatusTile label="Backend" value={backendUrl.replace('https://', '')} detail="Migrated Cloudflare Worker" state={attestationState} />
           <StatusTile label="Execution" value={executionPrimary && executionSecondary ? `${executionPrimary.toUpperCase()} → ${executionSecondary.toUpperCase()}` : 'Checking…'} detail="Deployed paper routing (BTCC primary · Bitget secondary)" state={executionPrimary === 'btcc' && executionSecondary === 'bitget' ? 'verified' : attestationState} />
           <StatusTile label="Management auth" value={management?.management?.authentication_enforced ? 'Bearer enforced' : managementState === 'blocked' ? 'Verification unavailable' : 'Checking…'} detail={management?.management?.identity_provider_configured === true ? 'Supabase identity configured' : management?.management?.identity_provider_configured === false ? 'Identity provider unavailable' : 'Identity configuration unverified'} state={managementState} />

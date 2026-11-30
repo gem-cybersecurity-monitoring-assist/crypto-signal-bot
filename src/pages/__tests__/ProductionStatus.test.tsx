@@ -62,3 +62,42 @@ it('clears previously verified management after an unrelated gateway error', asy
   expect(screen.queryByText('Bearer enforced')).not.toBeInTheDocument();
   expect(screen.getByText('paper-mode')).toBeInTheDocument();
 });
+
+it.each([
+  { label: 'a JSON array', response: [], error: /\/release\.json returned unexpected JSON/ },
+  { label: 'missing frontend URL', response: {}, error: /\/release\.json is missing the canonical frontend URL/ },
+])('keeps independent evidence with an invalid manifest ($label)', async ({ response, error }) => {
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/release.json') return Response.json(response);
+    if (path === '/api/release-attestation') return Response.json(attestation);
+    return Response.json(management);
+  });
+
+  render(<ProductionStatus />);
+
+  expect(await screen.findByText('paper-mode')).toBeInTheDocument();
+  expect(screen.getByText('attention required')).toBeInTheDocument();
+  expect(screen.queryByText('release attested')).not.toBeInTheDocument();
+  expect(screen.getByText('Bearer enforced')).toBeInTheDocument();
+  expect(screen.getByText(error)).toBeInTheDocument();
+});
+
+it('shows the management failure code when the attestation request is rejected', async () => {
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/release.json') return Response.json(manifest);
+    if (path === '/api/release-attestation') return Response.json({ error: 'Internal error' }, { status: 500 });
+    return Response.json({
+      generated_at,
+      ok: false,
+      management: { status: 503, code: 'DATABASE_SCHEMA_INITIALIZATION_FAILED', preflight_status: 204 },
+    }, { status: 503 });
+  });
+
+  render(<ProductionStatus />);
+
+  expect(await screen.findByText('attention required')).toBeInTheDocument();
+  expect(screen.getByText(/anonymous probe HTTP 503 DATABASE_SCHEMA_INITIALIZATION_FAILED/)).toBeInTheDocument();
+  expect(screen.getByText('preflight HTTP 204')).toBeInTheDocument();
+  expect(screen.getByText(/\/api\/release-attestation returned HTTP 500/)).toBeInTheDocument();
+  expect(screen.queryByText('release attested')).not.toBeInTheDocument();
+});
