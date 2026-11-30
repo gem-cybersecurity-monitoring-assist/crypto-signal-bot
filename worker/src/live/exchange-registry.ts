@@ -1,6 +1,10 @@
 export type CanonicalExecutionExchange = 'BTCC' | 'BITGET'
 export type OptionalMarketDataExchange = 'COINBASE'
 
+// Release scope for the first mainnet pilot. Existing paper and recovery
+// exchange support is described separately by the registry below.
+export const FIRST_MAINNET_PILOT_EXCHANGE = 'BITGET' as const
+
 export interface ExchangeProviderDescriptor {
   id: CanonicalExecutionExchange | OptionalMarketDataExchange
   executionPriority: number | null

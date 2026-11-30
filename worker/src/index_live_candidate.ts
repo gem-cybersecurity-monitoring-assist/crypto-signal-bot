@@ -1,6 +1,7 @@
 import worker from './index_agent_context'
 import type { AgentContextEnv } from './agent-context'
 import { evaluateLiveCandidateReadiness } from './live/release-gate'
+import { FIRST_MAINNET_PILOT_EXCHANGE } from './live/exchange-registry.ts'
 import {
   liveCandidateJson,
   liveCandidatePreflight,
@@ -68,6 +69,7 @@ export default {
     if (method === 'GET' && pathname === '/v1/live/capabilities') {
       return liveCandidateJson(request, env, {
         environment: 'live-candidate',
+        first_mainnet_pilot_exchange: FIRST_MAINNET_PILOT_EXCHANGE,
         order_submission: false,
         order_cancellation: false,
         withdrawals: false,

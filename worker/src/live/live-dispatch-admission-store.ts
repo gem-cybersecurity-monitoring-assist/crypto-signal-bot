@@ -1,3 +1,4 @@
+import { FIRST_MAINNET_PILOT_EXCHANGE } from './exchange-registry.ts'
 import { addDecimal, asDecimalString, compareDecimal } from './decimal.ts'
 
 export interface LiveDispatchClaim {
@@ -72,6 +73,7 @@ export class LiveDispatchAdmissionStore {
   }
 
   claim(input: Readonly<LiveDispatchClaim>) {
+    if (this.#exchange !== FIRST_MAINNET_PILOT_EXCHANGE) fail('LIVE_DISPATCH_PILOT_EXCHANGE_DENIED')
     for (const value of [input.attemptId,input.idempotencyKey,input.orderId,input.releaseId]) if (!identifier.test(value)) fail('LIVE_DISPATCH_IDENTITY_INVALID')
     for (const value of [input.candidateHash,input.releaseEvidenceHash,input.currentControlHash]) if (!hash.test(value)) fail('LIVE_DISPATCH_EVIDENCE_INVALID')
     if (!['PLACE','CANCEL'].includes(input.operation)) fail('LIVE_DISPATCH_OPERATION_INVALID')
