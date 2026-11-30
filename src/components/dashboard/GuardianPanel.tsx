@@ -53,9 +53,10 @@ export function GuardianPanel({ guardian, isLoading, authEnabled, onKillSwitchTo
   const [scopeBusy, setScopeBusy] = useState<string | null>(null);
   const [strategyId, setStrategyId] = useState('');
   const [venueId, setVenueId] = useState('');
+  const controlsAvailable = guardian !== null && authEnabled === true;
 
   const handleKillSwitchToggle = async () => {
-    if (!guardian) return;
+    if (!guardian || !controlsAvailable) return;
     setToggling(true);
     try {
       const activate = !guardian.kill_switch_active;
@@ -79,6 +80,7 @@ export function GuardianPanel({ guardian, isLoading, authEnabled, onKillSwitchTo
   };
 
   const toggleScope = async (scopeType: ScopeType, scopeId: string, activate: boolean) => {
+    if (!controlsAvailable) return;
     const normalized = scopeId.trim().toLowerCase();
     if (!normalized) {
       toast.error(`Enter a ${scopeType} id first`);
@@ -124,7 +126,16 @@ export function GuardianPanel({ guardian, isLoading, authEnabled, onKillSwitchTo
     );
   }
 
-  const isHalted = guardian?.kill_switch_active ?? false;
+  if (!guardian) {
+    return (
+      <div className="cyber-card p-6">
+        <h3 className="font-display text-sm font-semibold uppercase">Guardian status unavailable</h3>
+        <p className="mt-2 text-xs text-muted-foreground">The dashboard could not verify the current Guardian state.</p>
+      </div>
+    );
+  }
+
+  const isHalted = guardian.kill_switch_active;
   const isTriggered = guardian?.triggered ?? false;
   const drawdown = guardian?.drawdown_pct ?? 0;
   const maxDrawdown = guardian?.thresholds.max_drawdown_pct ?? 5;
@@ -163,18 +174,18 @@ export function GuardianPanel({ guardian, isLoading, authEnabled, onKillSwitchTo
             !isHalted && 'border-destructive/50 hover:bg-destructive hover:text-destructive-foreground',
           )}
           onClick={handleKillSwitchToggle}
-          disabled={toggling}
+          disabled={toggling || !controlsAvailable}
         >
           <Zap className="w-3 h-3 mr-1" />
           {isHalted ? 'RESUME' : 'HALT'}
         </Button>
       </div>
 
-      {authEnabled === false && (
+      {!controlsAvailable && (
         <div className="mb-3 px-3 py-2 rounded-lg bg-warning/10 border border-warning/30 flex items-center gap-2">
           <LockOpen className="w-3 h-3 text-warning shrink-0" />
           <p className="text-xs font-mono text-warning">
-            Kill switch is unauthenticated — set <span className="font-bold">BACKEND_API_KEY</span> to restrict access.
+            Operator controls are unavailable from this dashboard.
           </p>
         </div>
       )}
@@ -225,6 +236,7 @@ export function GuardianPanel({ guardian, isLoading, authEnabled, onKillSwitchTo
           value={strategyId}
           onValueChange={setStrategyId}
           activeScopes={strategyKills}
+          disabled={!controlsAvailable}
           busyKey={scopeBusy}
           onToggle={toggleScope}
         />
@@ -235,6 +247,7 @@ export function GuardianPanel({ guardian, isLoading, authEnabled, onKillSwitchTo
           value={venueId}
           onValueChange={setVenueId}
           activeScopes={venueKills}
+          disabled={!controlsAvailable}
           busyKey={scopeBusy}
           onToggle={toggleScope}
         />
@@ -270,6 +283,7 @@ function ScopeControl({
   value,
   onValueChange,
   activeScopes,
+  disabled,
   busyKey,
   onToggle,
 }: {
@@ -278,6 +292,7 @@ function ScopeControl({
   value: string;
   onValueChange: (value: string) => void;
   activeScopes: string[];
+  disabled: boolean;
   busyKey: string | null;
   onToggle: (scopeType: ScopeType, scopeId: string, activate: boolean) => Promise<void>;
 }) {
@@ -294,6 +309,7 @@ function ScopeControl({
         <Input
           value={value}
           onChange={(event) => onValueChange(event.target.value)}
+          disabled={disabled}
           placeholder={`${scopeType} id`}
           className="h-8 text-xs font-mono"
         />
@@ -301,7 +317,7 @@ function ScopeControl({
           size="sm"
           variant="destructive"
           className="h-8 px-3 text-xs font-mono"
-          disabled={busyKey === `${scopeType}:${value.trim().toLowerCase()}`}
+          disabled={disabled || busyKey === `${scopeType}:${value.trim().toLowerCase()}`}
           onClick={() => onToggle(scopeType, value, true)}
         >
           <Ban className="w-3 h-3 mr-1" />
@@ -315,7 +331,7 @@ function ScopeControl({
             <button
               key={scope}
               className="inline-flex items-center gap-1 rounded-full border border-warning/40 bg-warning/10 px-2 py-1 text-[11px] font-mono text-warning hover:bg-warning/20"
-              disabled={busyKey === `${scopeType}:${scope}`}
+              disabled={disabled || busyKey === `${scopeType}:${scope}`}
               onClick={() => onToggle(scopeType, scope, false)}
             >
               {scope}

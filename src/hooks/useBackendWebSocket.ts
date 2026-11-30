@@ -89,7 +89,7 @@ export interface WsOrderStateMessage {
   source: string; occurred_at: string; evidence_hash: string; audit_hash: string;
 }
 export interface WsOrderStreamStatusMessage {
-  type: 'order_stream_status'; authenticated: boolean; cursor?: number; code?: string;
+  type: 'order_stream_status'; authenticated: boolean; cursor?: number; more?: boolean; code?: string;
 }
 
 export interface WsPingMessage {
@@ -197,7 +197,8 @@ export function useBackendWebSocket(options: UseBackendWebSocketOptions = {}): W
       attemptRef.current = 0; // Reset backoff on successful connect
       setConnected(true);
       lastPingRef.current = Date.now();
-      if (cbRef.current.accessToken) ws.send(JSON.stringify({ type: 'authenticate_orders',
+      // Public messages may use a development socket, but never send bearer tokens over ws:.
+      if (cbRef.current.accessToken && new URL(ws.url).protocol === 'wss:') ws.send(JSON.stringify({ type: 'authenticate_orders',
         access_token: cbRef.current.accessToken, after_sequence: eventCursorRef.current }));
     };
 
@@ -231,6 +232,10 @@ export function useBackendWebSocket(options: UseBackendWebSocketOptions = {}): W
       }
       if (msg.type === 'order_stream_status') {
         setOrderStreamAuthenticated(msg.authenticated === true);
+        if (msg.authenticated === true && msg.more === true && msg.cursor === eventCursorRef.current
+          && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'next_order_page', after_sequence: msg.cursor }));
+        }
         return;
       }
       setLastMessage(msg);

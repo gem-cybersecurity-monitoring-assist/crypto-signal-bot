@@ -47,7 +47,7 @@ for (const filename of workflowFiles) {
   // Any modification requires explicit review and updating the pinned digest.
   if (filename === 'worker-signal-contract.yml') {
     const digest = createHash('sha256').update(source).digest('hex')
-    if (digest !== '8a06b41b7fb355a26019d5a69c752baa9f5fcbd2ca79a555612f6fe3cb28f6fd') {
+    if (digest !== '696642d8d7bd96140941299211905a9714d082691f67e5efe02acb0f64a43b23') {
       throw new Error('Worker signal contract workflow changed; review the automated CI exception')
     }
     continue

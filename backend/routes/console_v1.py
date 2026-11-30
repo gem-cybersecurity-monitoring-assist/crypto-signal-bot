@@ -19,7 +19,8 @@ GET  /guardian/status     — Guardian status (same as /api/v1/guardian/status)
 
 Auth
 ----
-All write endpoints require X-API-Key when auth is enabled.
+Guardian controls require a configured X-API-Key. Other write endpoints require
+X-API-Key when auth is enabled.
 Read endpoints are public so the dashboard can render without credentials.
 """
 
@@ -43,6 +44,7 @@ from backend.engine.coordinator import (
     execute_intent,
 )
 from backend.engine.routing import ExecutionFailed, ExecutionRejected
+from backend.routes.kill_switch import require_operator_key
 from backend.services.audit.service import (
     append_kill_switch_deactivate,
     append_kill_switch_manual,
@@ -392,7 +394,7 @@ class KillSwitchRequest(BaseModel):
 
 
 @router.post("/kill-switch", summary="Activate or deactivate the kill switch",
-             dependencies=[Depends(_require_operator)])
+             dependencies=[Depends(require_operator_key)])
 async def console_kill_switch(body: KillSwitchRequest) -> dict:
     if body.activate:
         reason = body.reason or "Manual operator activation via console"
@@ -415,7 +417,7 @@ class GuardianResetRequest(BaseModel):
 
 
 @router.post("/guardian/reset", summary="Reset guardian error counters",
-             dependencies=[Depends(_require_operator)])
+             dependencies=[Depends(require_operator_key)])
 async def console_guardian_reset(body: GuardianResetRequest) -> dict:
     if not body.confirm:
         raise HTTPException(status_code=400, detail="Set confirm=true to reset guardian counters")
@@ -556,7 +558,7 @@ class ThresholdUpdateRequest(BaseModel):
 
 @router.post("/guardian/thresholds",
              summary="Update guardian risk thresholds at runtime",
-             dependencies=[Depends(_require_operator)])
+             dependencies=[Depends(require_operator_key)])
 async def console_update_thresholds(body: ThresholdUpdateRequest) -> dict:
     """
     Override one or more guardian thresholds without restarting the service.

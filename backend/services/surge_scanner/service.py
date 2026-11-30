@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -151,14 +152,23 @@ async def _open_surge_position(symbol: str, position_pct: float) -> None:
     try:
         from backend.services.portfolio.service import get_portfolio_summary, submit_order
         summary = await get_portfolio_summary()
-        equity = float(summary.get("equity", 10000.0))
+        raw_equity = summary.get("equity")
+        if raw_equity is None or isinstance(raw_equity, bool):
+            return
+        equity = float(raw_equity)
+        if not math.isfinite(equity) or equity <= 0:
+            return
+        if not math.isfinite(position_pct) or not 0 < position_pct <= STRONG_POSITION_PCT:
+            return
         price = await _get_current_price(symbol)
-        if not price or price <= 0:
+        if price is None or not math.isfinite(price) or price <= 0:
             return
         notional = equity * position_pct
-        if notional < 10.0:
+        if not math.isfinite(notional) or notional < 10.0:
             return
         qty = notional / price
+        if not math.isfinite(qty) or qty <= 0:
+            return
         order = await submit_order(
             symbol=symbol, side="BUY",
             order_type="MARKET", qty=qty,

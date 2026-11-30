@@ -366,12 +366,18 @@ class TestGuardianStatus:
 
 
 class TestKillSwitch:
-    def test_kill_switch_activate_no_auth_when_key_not_set(self, client):
-        resp = client.post("/kill-switch", json={"activate": True, "reason": "test"})
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["kill_switch_active"] is True
-        assert data["kill_switch_reason"] == "test"
+    @pytest.mark.parametrize(("path", "payload"), [
+        ("/kill-switch", {"activate": True}),
+        ("/kill-switch/scope", {"scope_type": "strategy", "scope_id": "grid", "activate": True}),
+        ("/api/v1/console/kill-switch", {"activate": True}),
+        ("/api/v1/console/guardian/reset", {"confirm": True}),
+        ("/api/v1/console/guardian/thresholds", {"max_api_errors": 8}),
+    ])
+    def test_guardian_mutations_unavailable_when_key_not_set(self, client, monkeypatch, path, payload):
+        monkeypatch.delenv("BACKEND_API_KEY", raising=False)
+        resp = client.post(path, json=payload)
+        assert resp.status_code == 503
+        assert context_module.kill_switch_active is False
 
     def test_kill_switch_requires_auth_when_key_set(self, client):
         app_module.BACKEND_API_KEY = "secret"
@@ -384,7 +390,8 @@ class TestKillSwitch:
         assert resp.status_code == 200
         assert resp.json()["kill_switch_active"] is True
 
-    def test_kill_switch_deactivate(self, client):
+    def test_kill_switch_deactivate(self, auth_client):
+        client = auth_client
         context_module.kill_switch_active = True
         context_module.kill_switch_reason = "test halt"
         resp = client.post("/kill-switch", json={"activate": False})
@@ -393,7 +400,8 @@ class TestKillSwitch:
         assert data["kill_switch_active"] is False
         assert data["kill_switch_reason"] is None
 
-    def test_health_reflects_kill_switch(self, client):
+    def test_health_reflects_kill_switch(self, auth_client):
+        client = auth_client
         client.post("/kill-switch", json={"activate": True, "reason": "manual test"})
         health = client.get("/health").json()
         assert health["kill_switch_active"] is True
@@ -889,7 +897,7 @@ class TestWebSocket:
             assert "market_data_mode" in data
             assert "market_data_connected" in data
 
-    def test_ws_receives_kill_switch_broadcast(self, client):
+    def test_ws_receives_kill_switch_broadcast(self, client, monkeypatch):
         with client.websocket_connect("/ws/updates") as ws:
             # Drain initial status + health messages
             for _ in range(3):
@@ -897,7 +905,12 @@ class TestWebSocket:
                 if msg["type"] == "health":
                     break
 
-            resp = client.post("/kill-switch", json={"activate": True, "reason": "ws test"})
+            monkeypatch.setattr(context_module, "BACKEND_API_KEY", "guardian-ws-test-key")
+            resp = client.post(
+                "/kill-switch",
+                headers={"X-API-Key": "guardian-ws-test-key"},
+                json={"activate": True, "reason": "ws test"},
+            )
             assert resp.status_code == 200
 
             # Drain up to 5 messages to find the kill_switch broadcast

@@ -130,7 +130,7 @@ function normalizeConfig(raw: Partial<BackendConfig> & Record<string, unknown>):
     trading_mode: String(raw.trading_mode ?? raw.mode ?? 'paper'),
     network: String(raw.network ?? 'testnet'),
     adapter: String(raw.adapter ?? raw.market_data_source ?? 'coinbase_public'),
-    auth_enabled: Boolean(raw.auth_enabled ?? false),
+    auth_enabled: raw.auth_enabled === true,
     rate_limit_rpm: numberOr(raw.rate_limit_rpm, 60),
     paper_use_live_market_data: Boolean(raw.paper_use_live_market_data ?? raw.market_data_source ?? true),
   };
