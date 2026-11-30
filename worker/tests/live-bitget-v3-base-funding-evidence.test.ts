@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import worker, { type Env } from '../src/index.ts'
-import { readBitgetBaseFundingNetwork, validateBitgetBaseFundingEvidence } from '../src/live/adapters/bitget/v3/base-funding-evidence.ts'
+import { readBitgetBaseFundingNetwork } from '../src/public-bitget-base-funding.ts'
+import { validateBitgetBaseFundingEvidence } from '../src/live/adapters/bitget/v3/base-funding-evidence.ts'
 
 const NOW = 1796060000000
 const CONTRACT = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'

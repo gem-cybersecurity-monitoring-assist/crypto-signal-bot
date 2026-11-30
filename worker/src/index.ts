@@ -17,7 +17,7 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { buildSignalFreshnessMetadata } from './signals/freshness.ts'
-import { readBitgetBaseFundingNetwork } from './live/adapters/bitget/v3/base-funding-evidence.ts'
+import { readBitgetBaseFundingNetwork } from './public-bitget-base-funding.ts'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -1012,16 +1012,6 @@ app.post('/guardian/trigger', async (c) => {
 
 // ── SURGE SCANNER ─────────────────────────────────────────────────────────────
 
-// Public network metadata only. Account addresses and credit require separate certification.
-app.get('/exchange/bitget/base-funding-network', async (c) => {
-  try {
-    const network = await readBitgetBaseFundingNetwork()
-    return c.json({ provider: 'BITGET', ...network, accountAddressVerified: false })
-  } catch {
-    return c.json({ error: 'Bitget Base USDC network information is unavailable.' }, 502)
-  }
-})
-
 app.get('/surge/status', async (c) => {
   const rows = await c.env.DB.prepare(
     'SELECT * FROM surge_events ORDER BY triggered_at DESC LIMIT 10'
@@ -1080,6 +1070,16 @@ app.get('/audit', async (c) => {
   const rows  = await c.env.DB.prepare('SELECT * FROM audit_trail ORDER BY timestamp DESC LIMIT ?')
     .bind(limit).all().catch(() => ({ results: [] }))
   return c.json({ audit: rows.results ?? [], count: (rows.results ?? []).length, ts: ts() })
+})
+
+// Public network metadata only. Account addresses and credit require separate certification.
+app.get('/exchange/bitget/base-funding-network', async (c) => {
+  try {
+    const network = await readBitgetBaseFundingNetwork()
+    return c.json({ provider: 'BITGET', ...network, accountAddressVerified: false })
+  } catch {
+    return c.json({ error: 'Bitget Base USDC network information is unavailable.' }, 502)
+  }
 })
 
 // ── SYSTEM CONFIG ─────────────────────────────────────────────────────────────
