@@ -8,6 +8,12 @@ on:
         required: true
         type: choice
         options: [inspect, certify]
+      credential_source:
+        description: "Use the dedicated certification secrets or the saved repository Bitget set"
+        required: true
+        type: choice
+        default: dedicated
+        options: [dedicated, saved-repository]
       account_alias:
         description: "Non-sensitive exchange account alias (not a UID)"
         required: true
@@ -54,12 +60,17 @@ jobs:
         working-directory: ${{ github.workspace }}
         env:
           ACK: ${{ inputs.acknowledge_read_only }}
+          CREDENTIAL_SOURCE: ${{ inputs.credential_source }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" != "refs/heads/main" || "${GITHUB_REF_PROTECTED:-false}" != "true" || "$ACK" != "true" ]]; then
             echo "Blocked: protected main branch and explicit read-only acknowledgement required"
             exit 1
           fi
+          case "$CREDENTIAL_SOURCE" in
+            dedicated|saved-repository) ;;
+            *) echo "Blocked: unsupported Bitget credential source"; exit 1 ;;
+          esac
 
       - name: Checkout reviewed repository code
         uses: actions/checkout@v4
@@ -77,7 +88,8 @@ jobs:
       - name: Check private UTA certification static safety
         run: node scripts/verify-bitget-v3-private-certification-safety.mjs
 
-      - name: Perform authenticated private GET-only Bitget inspection or certification
+      - name: Inspect or certify with dedicated read-only Bitget credentials
+        if: inputs.credential_source == 'dedicated'
         env:
           GEM_CERT_MODE: ${{ inputs.mode }}
           GEM_CERT_ACCOUNT_REF: ${{ inputs.account_alias }}
@@ -87,4 +99,17 @@ jobs:
           BITGET_CERT_API_KEY: ${{ secrets.BITGET_CERT_API_KEY }}
           BITGET_CERT_API_SECRET: ${{ secrets.BITGET_CERT_API_SECRET }}
           BITGET_CERT_API_PASSPHRASE: ${{ secrets.BITGET_CERT_API_PASSPHRASE }}
+        run: node --experimental-sqlite --experimental-strip-types --no-warnings scripts/run-bitget-actions-readonly.mjs
+
+      - name: Inspect or certify with the saved repository Bitget credentials
+        if: inputs.credential_source == 'saved-repository'
+        env:
+          GEM_CERT_MODE: ${{ inputs.mode }}
+          GEM_CERT_ACCOUNT_REF: ${{ inputs.account_alias }}
+          GEM_CERT_PRODUCT_ID: ${{ inputs.product_id }}
+          GEM_CERT_EXPECTED_HASH: ${{ inputs.expected_account_ref_hash }}
+          GEM_CERT_ACKNOWLEDGED: ${{ inputs.acknowledge_read_only }}
+          BITGET_CERT_API_KEY: ${{ secrets.BITGET_API_KEY }}
+          BITGET_CERT_API_SECRET: ${{ secrets.BITGET_API_SECRET }}
+          BITGET_CERT_API_PASSPHRASE: ${{ secrets.BITGET_API_PASSPHRASE }}
         run: node --experimental-sqlite --experimental-strip-types --no-warnings scripts/run-bitget-actions-readonly.mjs
