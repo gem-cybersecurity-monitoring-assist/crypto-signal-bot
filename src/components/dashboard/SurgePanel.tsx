@@ -1,10 +1,10 @@
 // src/components/dashboard/SurgePanel.tsx
 import { Zap, ShieldCheck, TrendingUp, AlertTriangle, RefreshCw, Activity, Volume2, VolumeX } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { SurgeScannerStatus, SymbolSurgeStatus } from '@/hooks/useSurgeScanner';
+import type { SurgeScannerStatus, SymbolSurgeStatus, WorkerSurgeSummary } from '@/hooks/useSurgeScanner';
 
 interface SurgePanelProps {
-  status: SurgeScannerStatus | null;
+  status: SurgeScannerStatus | WorkerSurgeSummary | null;
   isLoading?: boolean;
   error?: string | null;
   onRefetch?: () => void;
@@ -101,7 +101,30 @@ export function SurgePanel({
   soundEnabled = true,
   onToggleSound,
 }: SurgePanelProps) {
-  const hasStatus    = !!status;
+  if (status && 'source' in status) {
+    return (
+      <div className="rounded-xl border border-border bg-card shadow-sm">
+        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+          <div className="flex items-center gap-2">
+            <Zap className="h-4 w-4 text-muted-foreground" />
+            <h2 className="text-sm font-semibold">Surge Scanner</h2>
+          </div>
+          <button type="button" onClick={onRefetch} aria-label="Refresh scanner summary">
+            <RefreshCw className={cn('h-3.5 w-3.5 text-muted-foreground', isLoading && 'animate-spin')} />
+          </button>
+        </div>
+        <div className="space-y-2 px-4 py-3 text-sm">
+          <p>Recent event records returned: {status.recentEventCount}</p>
+          <p className="break-words text-muted-foreground">
+            Tracked symbols: {status.trackedSymbols.length ? status.trackedSymbols.join(', ') : 'None reported'}
+          </p>
+          <p className="text-xs text-muted-foreground">Scanner activity and order status are unavailable from this feed.</p>
+        </div>
+      </div>
+    );
+  }
+
+  const hasStatus = !!status;
   const isRunning    = status?.running ?? false;
   const totalAlerts  = status?.alerts_fired ?? 0;
   const stopLosses   = status?.stop_losses_triggered ?? 0;
