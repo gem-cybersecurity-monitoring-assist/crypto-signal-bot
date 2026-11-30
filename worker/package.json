@@ -61,6 +61,7 @@
     "smoke": "node scripts/smoke-check.mjs",
     "migrate:paper:003:local": "wrangler d1 execute crypto-signal-bot-db --config ../wrangler.toml --local --file=migrations/paper/003_request_admission_counters.sql",
     "migrate:paper:003:remote": "wrangler d1 execute crypto-signal-bot-db --config ../wrangler.toml --remote --file=migrations/paper/003_request_admission_counters.sql",
+    "migrate:paper:004:local": "wrangler d1 execute crypto-signal-bot-db --config ../wrangler.toml --local --file=migrations/paper/004_read_path_indexes.sql",
     "migrate:paper:004:remote": "wrangler d1 execute crypto-signal-bot-db --config ../wrangler.toml --remote --file=migrations/paper/004_read_path_indexes.sql",
     "verify:candidate-resources": "node ../scripts/verify-reviewed-deployment-resources.mjs",
     "verify:reviewed-resources": "node ../scripts/verify-reviewed-deployment-resources.mjs --projection --require-coordinator",
