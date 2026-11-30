@@ -104,6 +104,11 @@ const n = (value: unknown, fallback = 0): number => {
   return Number.isFinite(parsed) ? parsed : fallback
 }
 
+function historyReadLimit(raw: string | undefined, fallback: number, maximum: number): number {
+  const requested = Number(raw)
+  return Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, maximum) : fallback
+}
+
 const bool = (value: unknown): boolean =>
   value === true || value === 1 || value === '1' || value === 'true'
 
@@ -793,7 +798,7 @@ app.get('/market/prices', async (c) => {
 
 app.get('/market/snapshots', async (c) => {
   const symbol = c.req.query('symbol')
-  const limit  = Math.min(n(c.req.query('limit'), 50), 200)
+  const limit  = historyReadLimit(c.req.query('limit'), 50, 200)
   const query  = symbol
     ? 'SELECT * FROM market_snapshots WHERE symbol = ? ORDER BY created_at DESC LIMIT ?'
     : 'SELECT * FROM market_snapshots ORDER BY created_at DESC LIMIT ?'
@@ -850,7 +855,7 @@ app.get('/signal/latest', async (c) => {
 
 app.get('/signal/history', async (c) => {
   const symbol = c.req.query('symbol')
-  const limit  = Math.min(n(c.req.query('limit'), 50), 500)
+  const limit  = historyReadLimit(c.req.query('limit'), 50, 500)
   const query  = symbol
     ? 'SELECT * FROM signals WHERE symbol = ? ORDER BY created_at DESC LIMIT ?'
     : 'SELECT * FROM signals ORDER BY created_at DESC LIMIT ?'
@@ -909,7 +914,7 @@ app.post('/order', async (c) => {
 })
 
 app.get('/orders', async (c) => {
-  const limit = Math.min(n(c.req.query('limit'), 50), 500)
+  const limit = historyReadLimit(c.req.query('limit'), 50, 500)
   const rows  = await c.env.DB.prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT ?')
     .bind(limit).all<OrderRow>().catch(() => ({ results: [] as OrderRow[] }))
   const orders = (rows.results ?? []).map(o => ({ ...o, side: String(o.side).toUpperCase(), status: String(o.status).toUpperCase(), order_type: 'MARKET' }))
@@ -1030,7 +1035,7 @@ app.get('/surge/status', async (c) => {
 })
 
 app.get('/surge/history', async (c) => {
-  const limit = Math.min(n(c.req.query('limit'), 50), 200)
+  const limit = historyReadLimit(c.req.query('limit'), 50, 200)
   const rows  = await c.env.DB.prepare(
     'SELECT * FROM surge_events ORDER BY triggered_at DESC LIMIT ?'
   ).bind(limit).all().catch(() => ({ results: [] }))
@@ -1069,8 +1074,7 @@ app.get('/earnings/summary', async (c) => {
 // ── AUDIT TRAIL ───────────────────────────────────────────────────────────────
 
 app.get('/audit', async (c) => {
-  const requested = Number(c.req.query('limit'))
-  const limit = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, 500) : 100
+  const limit = historyReadLimit(c.req.query('limit'), 100, 500)
   try {
     const query = requireApiKey(c.env, c.req.raw)
       ? 'SELECT id, event, timestamp, detail FROM audit_trail ORDER BY timestamp DESC LIMIT ?'
