@@ -12,7 +12,6 @@ class FakeSocket extends EventTarget {
   }
 }
 const response = (id: number) => Response.json({lastUpdateId:id,bids:[['100','1']],asks:[['101','1']]})
-const turn = () => new Promise(resolve => setTimeout(resolve,0))
 function setup(fetchSnapshot = vi.fn(async () => response(101))) {
   const socket = new FakeSocket()
   const openSocket = vi.fn(() => socket as unknown as WebSocket)
@@ -21,16 +20,22 @@ function setup(fetchSnapshot = vi.fn(async () => response(101))) {
 }
 describe('one-shot testnet depth probe', () => {
   it('waits for a bridge and a subsequent event, then closes', async () => {
-    const t = setup()
-    t.socket.open()
-    t.socket.send(101)
-    await turn()
-    expect(t.openSocket).toHaveBeenCalledExactlyOnceWith(STREAM)
-    expect(t.fetchSnapshot).toHaveBeenCalledExactlyOnceWith(SNAPSHOT, expect.objectContaining({method:'GET',redirect:'error',credentials:'omit'}))
-    t.socket.send(102)
-    t.socket.send(103)
-    expect(await t.pending).toMatchObject({status:'sequence_observed',socketOpened:true,snapshotReceived:true,bridgeVerified:true,subsequentObservation:true,lastSequence:103,executionAuthorized:false,providerAccountCertified:false})
-    expect(t.socket.close).toHaveBeenCalledOnce()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const t = setup()
+      t.socket.open()
+      t.socket.send(101)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(t.openSocket).toHaveBeenCalledExactlyOnceWith(STREAM)
+      expect(t.fetchSnapshot).toHaveBeenCalledExactlyOnceWith(SNAPSHOT, expect.objectContaining({method:'GET',redirect:'error',credentials:'omit'}))
+      t.socket.send(102)
+      t.socket.send(103)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(await t.pending).toMatchObject({status:'sequence_observed',socketOpened:true,snapshotReceived:true,bridgeVerified:true,subsequentObservation:true,lastSequence:103,executionAuthorized:false,providerAccountCertified:false})
+      expect(t.socket.close).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
   })
   it('does not retry a denied HTTP snapshot', async () => {
     const t = setup(vi.fn(async () => new Response('',{status:451})))
