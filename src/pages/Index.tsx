@@ -151,7 +151,10 @@ const Index = () => {
   );
   const { guardian, isLoading: guardianLoading, refetch: refetchGuardian } = useGuardianStatus();
   const { portfolio, isLoading: portfolioLoading, error: portfolioError, refetch: refetchPortfolio } = usePortfolio();
-  const { summary: earningsSummary, trades: earningsTrades, isLoading: earningsLoading, refetch: refetchEarnings } = useEarnings();
+  const {
+    worker: workerEarnings, unavailable: earningsUnavailable, summary: earningsSummary,
+    trades: earningsTrades, isLoading: earningsLoading, refetch: refetchEarnings,
+  } = useEarnings();
   const { audit, isLoading: auditLoading, error: auditError, refetch: refetchAudit } = useAuditTrail(30_000, operationsView === 'audit');
   const {
     status: consoleStatus, isLoading: consoleLoading, refetch: refetchConsole,
@@ -443,6 +446,8 @@ const Index = () => {
             </div>
             <div className="lg:col-span-4">
               <EarningsPanel
+                worker={workerEarnings}
+                unavailable={earningsUnavailable}
                 summary={earningsSummary}
                 trades={earningsTrades}
                 isLoading={earningsLoading}

@@ -1056,31 +1056,49 @@ app.get('/surge/history', async (c) => {
 
 // ── EARNINGS / PNL ────────────────────────────────────────────────────────────
 
+const EARNINGS_UNAVAILABLE = { error: 'Earnings storage is unavailable.', code: 'EARNINGS_STORAGE_UNAVAILABLE' }
+
 app.get('/earnings', async (c) => {
-  const rows = await c.env.DB.prepare(
-    'SELECT date, SUM(pnl) as pnl, MAX(cumulative_pnl) as cumulative_pnl FROM earnings GROUP BY date ORDER BY date DESC LIMIT 90'
-  ).all().catch(() => ({ results: [] }))
-  const total = await c.env.DB.prepare('SELECT SUM(pnl) as total, COUNT(*) as trades FROM earnings')
-    .first<{ total: number; trades: number }>().catch(() => null)
-  return c.json({
-    daily: rows.results ?? [],
-    total_pnl: n(total?.total),
-    total_trades: n(total?.trades),
-    ...safeRuntime(c.env),
-    ts: ts(),
-  })
+  try {
+    const [daily, summary] = await c.env.DB.batch([
+      c.env.DB.prepare(
+        `SELECT date, SUM(pnl) AS pnl,
+                SUM(SUM(pnl)) OVER (ORDER BY date ROWS UNBOUNDED PRECEDING) AS cumulative_pnl
+           FROM earnings GROUP BY date ORDER BY date DESC LIMIT 90`
+      ),
+      c.env.DB.prepare('SELECT SUM(pnl) as total, COUNT(*) as trades FROM earnings'),
+    ])
+    const total = summary.results[0] as { total: number | null; trades: number } | undefined
+    if (!total) return c.json(EARNINGS_UNAVAILABLE, 503)
+    return c.json({
+      daily: daily.results,
+      total_pnl: n(total.total),
+      total_trades: n(total.trades),
+      ...safeRuntime(c.env),
+      ts: ts(),
+    })
+  } catch {
+    return c.json(EARNINGS_UNAVAILABLE, 503)
+  }
 })
 
 app.get('/earnings/summary', async (c) => {
-  const today_row = await c.env.DB.prepare("SELECT SUM(pnl) as pnl FROM earnings WHERE date = ?").bind(day()).first<{ pnl: number }>().catch(() => null)
-  const total_row = await c.env.DB.prepare('SELECT SUM(pnl) as pnl FROM earnings').first<{ pnl: number }>().catch(() => null)
-  return c.json({
-    today_pnl:  n(today_row?.pnl),
-    total_pnl:  n(total_row?.pnl),
-    date:       day(),
-    ...safeRuntime(c.env),
-    ts: ts(),
-  })
+  const date = day()
+  try {
+    const row = await c.env.DB.prepare(
+      'SELECT SUM(CASE WHEN date = ? THEN pnl END) as today_pnl, SUM(pnl) as total_pnl FROM earnings'
+    ).bind(date).first<{ today_pnl: number | null; total_pnl: number | null }>()
+    if (!row) return c.json(EARNINGS_UNAVAILABLE, 503)
+    return c.json({
+      today_pnl: n(row.today_pnl),
+      total_pnl: n(row.total_pnl),
+      date,
+      ...safeRuntime(c.env),
+      ts: ts(),
+    })
+  } catch {
+    return c.json(EARNINGS_UNAVAILABLE, 503)
+  }
 })
 
 // ── AUDIT TRAIL ───────────────────────────────────────────────────────────────
