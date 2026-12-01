@@ -109,6 +109,17 @@ function historyReadLimit(raw: string | undefined, fallback: number, maximum: nu
   return Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, maximum) : fallback
 }
 
+const HISTORY_UNAVAILABLE = { error: 'History storage is unavailable.', code: 'HISTORY_STORAGE_UNAVAILABLE' }
+
+async function readHistoryRows<T>(db: D1Database, query: string, ...bindings: (string | number)[]): Promise<T[] | null> {
+  try {
+    const result = await db.prepare(query).bind(...bindings).all<T>()
+    return result.results ?? []
+  } catch {
+    return null
+  }
+}
+
 const bool = (value: unknown): boolean =>
   value === true || value === 1 || value === '1' || value === 'true'
 
@@ -802,11 +813,10 @@ app.get('/market/snapshots', async (c) => {
   const query  = symbol
     ? 'SELECT * FROM market_snapshots WHERE symbol = ? ORDER BY created_at DESC LIMIT ?'
     : 'SELECT * FROM market_snapshots ORDER BY created_at DESC LIMIT ?'
-  const stmt   = symbol
-    ? c.env.DB.prepare(query).bind(sym(symbol), limit)
-    : c.env.DB.prepare(query).bind(limit)
-  const rows = await stmt.all().catch(() => ({ results: [] }))
-  return c.json({ snapshots: rows.results ?? [], count: (rows.results ?? []).length, ts: ts() })
+  const bindings = symbol ? [sym(symbol), limit] : [limit]
+  const snapshots = await readHistoryRows(c.env.DB, query, ...bindings)
+  if (snapshots === null) return c.json(HISTORY_UNAVAILABLE, 503)
+  return c.json({ snapshots, count: snapshots.length, ts: ts() })
 })
 
 // ── SIGNAL ────────────────────────────────────────────────────────────────────
@@ -859,11 +869,10 @@ app.get('/signal/history', async (c) => {
   const query  = symbol
     ? 'SELECT * FROM signals WHERE symbol = ? ORDER BY created_at DESC LIMIT ?'
     : 'SELECT * FROM signals ORDER BY created_at DESC LIMIT ?'
-  const stmt   = symbol
-    ? c.env.DB.prepare(query).bind(sym(symbol), limit)
-    : c.env.DB.prepare(query).bind(limit)
-  const rows = await stmt.all<SignalRow>().catch(() => ({ results: [] as SignalRow[] }))
-  return c.json({ signals: rows.results ?? [], count: (rows.results ?? []).length, ts: ts() })
+  const bindings = symbol ? [sym(symbol), limit] : [limit]
+  const signals = await readHistoryRows<SignalRow>(c.env.DB, query, ...bindings)
+  if (signals === null) return c.json(HISTORY_UNAVAILABLE, 503)
+  return c.json({ signals, count: signals.length, ts: ts() })
 })
 
 // ── EXCHANGE ──────────────────────────────────────────────────────────────────
@@ -915,17 +924,21 @@ app.post('/order', async (c) => {
 
 app.get('/orders', async (c) => {
   const limit = historyReadLimit(c.req.query('limit'), 50, 500)
-  const rows  = await c.env.DB.prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT ?')
-    .bind(limit).all<OrderRow>().catch(() => ({ results: [] as OrderRow[] }))
-  const orders = (rows.results ?? []).map(o => ({ ...o, side: String(o.side).toUpperCase(), status: String(o.status).toUpperCase(), order_type: 'MARKET' }))
+  const rows = await readHistoryRows<OrderRow>(c.env.DB, 'SELECT * FROM orders ORDER BY created_at DESC LIMIT ?', limit)
+  if (rows === null) return c.json(HISTORY_UNAVAILABLE, 503)
+  const orders = rows.map(o => ({ ...o, side: String(o.side).toUpperCase(), status: String(o.status).toUpperCase(), order_type: 'MARKET' }))
   return c.json({ orders, count: orders.length, ts: ts() })
 })
 
 app.get('/orders/:id', async (c) => {
-  const row = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ? LIMIT 1')
-    .bind(c.req.param('id')).first<OrderRow>().catch(() => null)
-  if (!row) return c.json({ error: 'Order not found' }, 404)
-  return c.json({ ...row, side: String(row.side).toUpperCase(), status: String(row.status).toUpperCase() })
+  try {
+    const row = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ? LIMIT 1')
+      .bind(c.req.param('id')).first<OrderRow>()
+    if (!row) return c.json({ error: 'Order not found' }, 404)
+    return c.json({ ...row, side: String(row.side).toUpperCase(), status: String(row.status).toUpperCase() })
+  } catch {
+    return c.json(HISTORY_UNAVAILABLE, 503)
+  }
 })
 
 // ── PORTFOLIO ─────────────────────────────────────────────────────────────────
@@ -1036,10 +1049,9 @@ app.get('/surge/status', async (c) => {
 
 app.get('/surge/history', async (c) => {
   const limit = historyReadLimit(c.req.query('limit'), 50, 200)
-  const rows  = await c.env.DB.prepare(
-    'SELECT * FROM surge_events ORDER BY triggered_at DESC LIMIT ?'
-  ).bind(limit).all().catch(() => ({ results: [] }))
-  return c.json({ surges: rows.results ?? [], count: (rows.results ?? []).length, ts: ts() })
+  const surges = await readHistoryRows(c.env.DB, 'SELECT * FROM surge_events ORDER BY triggered_at DESC LIMIT ?', limit)
+  if (surges === null) return c.json(HISTORY_UNAVAILABLE, 503)
+  return c.json({ surges, count: surges.length, ts: ts() })
 })
 
 // ── EARNINGS / PNL ────────────────────────────────────────────────────────────
