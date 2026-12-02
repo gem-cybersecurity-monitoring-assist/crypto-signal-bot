@@ -231,7 +231,7 @@ async def lifespan(application):
         logger.warning("Monitoring service start skipped: %s", _exc)
     try:
         from backend.services.signal_executor.service import start_signal_executor as _start_exec
-        await _start_exec(app)
+        await _start_exec()
     except Exception as _exc:
         logger.warning("Signal executor start skipped: %s", _exc)
     try:
@@ -258,11 +258,12 @@ async def lifespan(application):
             await stop_signal_service()
         except Exception:
             logger.warning("Signal service shutdown failed (non-fatal).")
+        from backend.services.signal_executor.service import stop_executor
         from backend.services.guardian_bot.monitor import stop_guardian_monitor
         from backend.services.monitoring.service import stop_monitoring_service
         from backend.services.surge_scanner.service import stop_surge_scanner
         for stop_service in (
-            stop_surge_scanner, stop_monitoring_service,
+            stop_executor, stop_surge_scanner, stop_monitoring_service,
             stop_guardian_monitor, stop_reconciliation,
         ):
             try:
