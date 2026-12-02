@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -44,6 +45,7 @@ STRONG_POSITION_PCT: float = 0.10   # 10% of equity for high-tier surges
 
 # ── Internal state ─────────────────────────────────────────────────────────────
 _running: bool = False
+_scanner_task: Optional[asyncio.Task] = None
 _run_count: int = 0
 _last_run_at: int = 0
 _alerts_fired: int = 0
@@ -98,14 +100,10 @@ def get_surge_status() -> dict:
 async def _get_current_price(symbol: str) -> Optional[float]:
     """Fetch latest price from market data service."""
     try:
-        from backend.services.market_data.service import get_price, MarketDataStale
-        try:
-            snap = await get_price(symbol)
-            return float(snap.price)
-        except MarketDataStale as e:
-            if e.stale_ticker and e.stale_ticker.price > 0:
-                return float(e.stale_ticker.price)
-        return None
+        from backend.services.market_data.service import get_price
+        from backend.services.portfolio.service import validated_mark
+        snap = await get_price(symbol)
+        return float(validated_mark(snap, symbol))
     except Exception as exc:
         log.debug("[surge_scanner] price fetch failed %s: %s", symbol, exc)
         return None
@@ -154,14 +152,23 @@ async def _open_surge_position(symbol: str, position_pct: float) -> None:
     try:
         from backend.services.portfolio.service import get_portfolio_summary, submit_order
         summary = await get_portfolio_summary()
-        equity = float(summary.get("equity", 10000.0))
+        raw_equity = summary.get("equity")
+        if raw_equity is None or isinstance(raw_equity, bool):
+            return
+        equity = float(raw_equity)
+        if not math.isfinite(equity) or equity <= 0:
+            return
+        if not math.isfinite(position_pct) or not 0 < position_pct <= STRONG_POSITION_PCT:
+            return
         price = await _get_current_price(symbol)
-        if not price or price <= 0:
+        if price is None or not math.isfinite(price) or price <= 0:
             return
         notional = equity * position_pct
-        if notional < 10.0:
+        if not math.isfinite(notional) or notional < 10.0:
             return
         qty = notional / price
+        if not math.isfinite(qty) or qty <= 0:
+            return
         order = await submit_order(
             symbol=symbol, side="BUY",
             order_type="MARKET", qty=qty,
@@ -311,13 +318,34 @@ async def _scanner_loop() -> None:
         await asyncio.sleep(SCAN_INTERVAL)
 
 
+async def _owned_scanner_loop() -> None:
+    global _running
+    try:
+        await _scanner_loop()
+    finally:
+        _running = False
+
+
 async def start_surge_scanner() -> None:
-    """Launch the surge scanner as a background task."""
-    asyncio.create_task(_scanner_loop(), name="surge_scanner")
-    log.info("[surge_scanner] background task created")
+    """Own the existing scanner; do not start a second loop."""
+    global _scanner_task, _running
+    if _scanner_task is None or _scanner_task.done():
+        _running = True
+        _scanner_task = asyncio.create_task(_owned_scanner_loop(), name="surge_scanner")
 
 
 async def stop_surge_scanner() -> None:
-    global _running
+    global _scanner_task, _running
     _running = False
+    task = _scanner_task
+    if task is None:
+        return
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    finally:
+        if _scanner_task is task:
+            _scanner_task = None
     log.info("[surge_scanner] stopped")

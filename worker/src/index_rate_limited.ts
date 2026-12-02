@@ -1,3 +1,4 @@
+import { handleSignalObservation, SIGNAL_OBSERVATION_PATH, type SignalObservationEnv } from './routes/signal-observation'
 import worker from './index_agent_context'
 import type { AgentContextEnv } from './agent-context'
 import { consumeScheduledRecoveryReads, type ScheduledRecoveryReadEnv } from './live/scheduled-recovery-read'
@@ -11,14 +12,24 @@ import {
 export default {
   async fetch(
     request: Request,
-    env: AgentContextEnv,
+    env: AgentContextEnv & SignalObservationEnv,
     ctx: ExecutionContext,
   ): Promise<Response> {
+    const path = new URL(request.url).pathname
+    // Management preflights return only CORS policy and must work during a D1 outage.
+    if (request.method === 'OPTIONS' && path.startsWith('/v1/management/')) {
+      return worker.fetch(request, env, ctx)
+    }
+
     const admission = await evaluateRequestAdmission(request, env)
     if (admission.status !== 'allowed') {
       return requestAdmissionFailureResponse(request, env, admission)
     }
 
+    // Inspect persisted history after admission, before legacy schema/bootstrap writes.
+    if (path === SIGNAL_OBSERVATION_PATH) {
+      return handleSignalObservation(request, env)
+    }
     return worker.fetch(request, env, ctx)
   },
 

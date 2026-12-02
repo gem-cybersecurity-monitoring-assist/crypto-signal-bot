@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { TrendingUp, TrendingDown, DollarSign, BarChart3, RotateCcw } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { EarningsSummary, TradeRecord } from '@/hooks/useEarnings';
+import type { EarningsSummary, TradeRecord, WorkerEarnings } from '@/hooks/useEarnings';
 import { Button } from '@/components/ui/button';
 import {
   AlertDialog,
@@ -17,6 +17,8 @@ import { fetchBackendJson } from '@/lib/backend';
 import { toast } from 'sonner';
 
 interface EarningsPanelProps {
+  worker: WorkerEarnings | null;
+  unavailable: boolean;
   summary: EarningsSummary | null;
   trades: TradeRecord[];
   isLoading?: boolean;
@@ -28,11 +30,11 @@ function fmt(n: number, digits = 2) {
 }
 
 function fmtPnl(n: number) {
-  const sign = n >= 0 ? '+' : '';
+  const sign = n >= 0 ? '+' : '−';
   return `${sign}$${fmt(Math.abs(n))}`;
 }
 
-export function EarningsPanel({ summary, trades, isLoading, onReset }: EarningsPanelProps) {
+export function EarningsPanel({ worker, unavailable, summary, trades, isLoading, onReset }: EarningsPanelProps) {
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
 
@@ -46,11 +48,37 @@ export function EarningsPanel({ summary, trades, isLoading, onReset }: EarningsP
     );
   }
 
-  const pnl = summary?.total_realized_pnl ?? 0;
+  if (worker || unavailable || !summary) {
+    return (
+      <div className="cyber-card p-6">
+        <h3 className="font-display text-sm font-semibold uppercase tracking-wider text-accent">Earnings</h3>
+        {worker ? (
+          <>
+            <div className="mt-3 font-mono text-2xl font-semibold">{fmtPnl(worker.total_pnl)}</div>
+            <p className="text-xs text-muted-foreground">Recorded realized P&amp;L (certification USDT)</p>
+            <p className="mt-2 text-xs text-muted-foreground">Recorded paper closes: {worker.total_trades}</p>
+            {worker.daily.length > 0 && (
+              <ul aria-label="Daily realized P&L" className="mt-3 space-y-1 font-mono text-xs">
+                {worker.daily.slice(0, 8).map(({ date, pnl }) => (
+                  <li key={date} className="flex justify-between gap-2">
+                    <time dateTime={date}>{date}</time><span>{fmtPnl(pnl)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        ) : (
+          <p role="status" className="mt-3 text-sm text-warning">Earnings data is unavailable.</p>
+        )}
+      </div>
+    );
+  }
+
+  const pnl = summary.total_realized_pnl;
   const pnlPositive = pnl >= 0;
-  const tradeCount = summary?.trade_count ?? 0;
-  const winRate = summary?.win_rate_pct ?? 0;
-  const openLots = summary?.open_lots ?? 0;
+  const tradeCount = summary.trade_count;
+  const winRate = summary.win_rate_pct;
+  const openLots = summary.open_lots;
 
   const handleReset = async () => {
     setResetting(true);
@@ -122,16 +150,16 @@ export function EarningsPanel({ summary, trades, isLoading, onReset }: EarningsP
         <div className="text-center">
           <div className={cn(
             'text-sm font-mono font-semibold',
-            (summary?.avg_pnl_per_trade ?? 0) >= 0 ? 'text-accent' : 'text-destructive',
+            summary.avg_pnl_per_trade >= 0 ? 'text-accent' : 'text-destructive',
           )}>
-            {summary ? fmtPnl(summary.avg_pnl_per_trade) : '—'}
+            {fmtPnl(summary.avg_pnl_per_trade)}
           </div>
           <div className="text-xs text-muted-foreground">Avg/trade</div>
         </div>
       </div>
 
       {/* Best / Worst */}
-      {tradeCount > 0 && summary && (
+      {tradeCount > 0 && (
         <div className="grid grid-cols-2 gap-2 mb-4">
           <div className="px-2 py-1.5 rounded-lg bg-accent/10 border border-accent/20">
             <div className="flex items-center gap-1 mb-0.5">

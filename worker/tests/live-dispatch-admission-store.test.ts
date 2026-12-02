@@ -3,7 +3,7 @@ import test from 'node:test'
 import {DatabaseSync} from 'node:sqlite'
 import {LiveDispatchAdmissionStore,type LiveDispatchClaim} from '../src/live/live-dispatch-admission-store.ts'
 
-function fixture() {
+function fixture(exchange: 'BITGET' | 'BTCC' = 'BITGET') {
   const db=new DatabaseSync(':memory:')
   let failDailyWrite=false
   const storage={sql:{exec(query:string,...args:(string|number)[]) {
@@ -12,7 +12,7 @@ function fixture() {
     const rows=db.prepare(query).all(...args)
     return {toArray:()=>rows}
   }},transactionSync<T>(fn:()=>T):T {db.exec('BEGIN');try{const value=fn();db.exec('COMMIT');return value}catch(e){db.exec('ROLLBACK');throw e}}}
-  const identity={coordinatorName:'account-1',accountId:'account-1',accountRefHash:'a'.repeat(64),exchange:'BITGET' as const}
+  const identity={coordinatorName:'account-1',accountId:'account-1',accountRefHash:'a'.repeat(64),exchange}
   const store=new LiveDispatchAdmissionStore(storage as any,identity)
   return {db,storage,identity,store,failWrite:()=>{failDailyWrite=true},recover:()=>{failDailyWrite=false}}
 }
@@ -78,4 +78,15 @@ test('malformed financial evidence and microscopic overspending leave no attempt
     }
     assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM live_dispatch_admission').get()!.n,0)
   }finally{f.db.close()}
+})
+
+test('BTCC cannot reserve first-pilot dispatch capacity', () => {
+  const f = fixture('BTCC')
+  try {
+    assert.throws(() => f.store.claim(claim()), /PILOT_EXCHANGE_DENIED/)
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM live_dispatch_admission').get()!.n, 0)
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM live_dispatch_daily_exposure').get()!.n, 0)
+  } finally {
+    f.db.close()
+  }
 })

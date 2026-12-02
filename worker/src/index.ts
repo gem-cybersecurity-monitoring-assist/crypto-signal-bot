@@ -17,6 +17,7 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { buildSignalFreshnessMetadata } from './signals/freshness.ts'
+import { readBitgetBaseFundingNetwork } from './public-bitget-base-funding.ts'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -103,6 +104,22 @@ const n = (value: unknown, fallback = 0): number => {
   return Number.isFinite(parsed) ? parsed : fallback
 }
 
+function historyReadLimit(raw: string | undefined, fallback: number, maximum: number): number {
+  const requested = Number(raw)
+  return Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, maximum) : fallback
+}
+
+const HISTORY_UNAVAILABLE = { error: 'History storage is unavailable.', code: 'HISTORY_STORAGE_UNAVAILABLE' }
+
+async function readHistoryRows<T>(db: D1Database, query: string, ...bindings: (string | number)[]): Promise<T[] | null> {
+  try {
+    const result = await db.prepare(query).bind(...bindings).all<T>()
+    return result.results ?? []
+  } catch {
+    return null
+  }
+}
+
 const bool = (value: unknown): boolean =>
   value === true || value === 1 || value === '1' || value === 'true'
 
@@ -126,10 +143,13 @@ const safeRuntime = (env: Env) => ({
 // Audit
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function audit(env: Env, event: string, detail: unknown): Promise<void> {
+function auditStatement(env: Env, event: string, detail: unknown): D1PreparedStatement {
   const payload = typeof detail === 'string' ? detail : JSON.stringify(detail)
-  await env.DB.prepare('INSERT INTO audit_trail (event, detail) VALUES (?, ?)')
-    .bind(event, payload).run().catch(() => undefined)
+  return env.DB.prepare('INSERT INTO audit_trail (event, detail) VALUES (?, ?)').bind(event, payload)
+}
+
+async function audit(env: Env, event: string, detail: unknown): Promise<void> {
+  await auditStatement(env, event, detail).run().catch(() => undefined)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -789,15 +809,14 @@ app.get('/market/prices', async (c) => {
 
 app.get('/market/snapshots', async (c) => {
   const symbol = c.req.query('symbol')
-  const limit  = Math.min(n(c.req.query('limit'), 50), 200)
+  const limit  = historyReadLimit(c.req.query('limit'), 50, 200)
   const query  = symbol
     ? 'SELECT * FROM market_snapshots WHERE symbol = ? ORDER BY created_at DESC LIMIT ?'
     : 'SELECT * FROM market_snapshots ORDER BY created_at DESC LIMIT ?'
-  const stmt   = symbol
-    ? c.env.DB.prepare(query).bind(sym(symbol), limit)
-    : c.env.DB.prepare(query).bind(limit)
-  const rows = await stmt.all().catch(() => ({ results: [] }))
-  return c.json({ snapshots: rows.results ?? [], count: (rows.results ?? []).length, ts: ts() })
+  const bindings = symbol ? [sym(symbol), limit] : [limit]
+  const snapshots = await readHistoryRows(c.env.DB, query, ...bindings)
+  if (snapshots === null) return c.json(HISTORY_UNAVAILABLE, 503)
+  return c.json({ snapshots, count: snapshots.length, ts: ts() })
 })
 
 // ── SIGNAL ────────────────────────────────────────────────────────────────────
@@ -846,15 +865,14 @@ app.get('/signal/latest', async (c) => {
 
 app.get('/signal/history', async (c) => {
   const symbol = c.req.query('symbol')
-  const limit  = Math.min(n(c.req.query('limit'), 50), 500)
+  const limit  = historyReadLimit(c.req.query('limit'), 50, 500)
   const query  = symbol
     ? 'SELECT * FROM signals WHERE symbol = ? ORDER BY created_at DESC LIMIT ?'
     : 'SELECT * FROM signals ORDER BY created_at DESC LIMIT ?'
-  const stmt   = symbol
-    ? c.env.DB.prepare(query).bind(sym(symbol), limit)
-    : c.env.DB.prepare(query).bind(limit)
-  const rows = await stmt.all<SignalRow>().catch(() => ({ results: [] as SignalRow[] }))
-  return c.json({ signals: rows.results ?? [], count: (rows.results ?? []).length, ts: ts() })
+  const bindings = symbol ? [sym(symbol), limit] : [limit]
+  const signals = await readHistoryRows<SignalRow>(c.env.DB, query, ...bindings)
+  if (signals === null) return c.json(HISTORY_UNAVAILABLE, 503)
+  return c.json({ signals, count: signals.length, ts: ts() })
 })
 
 // ── EXCHANGE ──────────────────────────────────────────────────────────────────
@@ -905,18 +923,22 @@ app.post('/order', async (c) => {
 })
 
 app.get('/orders', async (c) => {
-  const limit = Math.min(n(c.req.query('limit'), 50), 500)
-  const rows  = await c.env.DB.prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT ?')
-    .bind(limit).all<OrderRow>().catch(() => ({ results: [] as OrderRow[] }))
-  const orders = (rows.results ?? []).map(o => ({ ...o, side: String(o.side).toUpperCase(), status: String(o.status).toUpperCase(), order_type: 'MARKET' }))
+  const limit = historyReadLimit(c.req.query('limit'), 50, 500)
+  const rows = await readHistoryRows<OrderRow>(c.env.DB, 'SELECT * FROM orders ORDER BY created_at DESC LIMIT ?', limit)
+  if (rows === null) return c.json(HISTORY_UNAVAILABLE, 503)
+  const orders = rows.map(o => ({ ...o, side: String(o.side).toUpperCase(), status: String(o.status).toUpperCase(), order_type: 'MARKET' }))
   return c.json({ orders, count: orders.length, ts: ts() })
 })
 
 app.get('/orders/:id', async (c) => {
-  const row = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ? LIMIT 1')
-    .bind(c.req.param('id')).first<OrderRow>().catch(() => null)
-  if (!row) return c.json({ error: 'Order not found' }, 404)
-  return c.json({ ...row, side: String(row.side).toUpperCase(), status: String(row.status).toUpperCase() })
+  try {
+    const row = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ? LIMIT 1')
+      .bind(c.req.param('id')).first<OrderRow>()
+    if (!row) return c.json({ error: 'Order not found' }, 404)
+    return c.json({ ...row, side: String(row.side).toUpperCase(), status: String(row.status).toUpperCase() })
+  } catch {
+    return c.json(HISTORY_UNAVAILABLE, 503)
+  }
 })
 
 // ── PORTFOLIO ─────────────────────────────────────────────────────────────────
@@ -1026,71 +1048,127 @@ app.get('/surge/status', async (c) => {
 })
 
 app.get('/surge/history', async (c) => {
-  const limit = Math.min(n(c.req.query('limit'), 50), 200)
-  const rows  = await c.env.DB.prepare(
-    'SELECT * FROM surge_events ORDER BY triggered_at DESC LIMIT ?'
-  ).bind(limit).all().catch(() => ({ results: [] }))
-  return c.json({ surges: rows.results ?? [], count: (rows.results ?? []).length, ts: ts() })
+  const limit = historyReadLimit(c.req.query('limit'), 50, 200)
+  const surges = await readHistoryRows(c.env.DB, 'SELECT * FROM surge_events ORDER BY triggered_at DESC LIMIT ?', limit)
+  if (surges === null) return c.json(HISTORY_UNAVAILABLE, 503)
+  return c.json({ surges, count: surges.length, ts: ts() })
 })
 
 // ── EARNINGS / PNL ────────────────────────────────────────────────────────────
 
+const EARNINGS_UNAVAILABLE = { error: 'Earnings storage is unavailable.', code: 'EARNINGS_STORAGE_UNAVAILABLE' }
+
 app.get('/earnings', async (c) => {
-  const rows = await c.env.DB.prepare(
-    'SELECT date, SUM(pnl) as pnl, MAX(cumulative_pnl) as cumulative_pnl FROM earnings GROUP BY date ORDER BY date DESC LIMIT 90'
-  ).all().catch(() => ({ results: [] }))
-  const total = await c.env.DB.prepare('SELECT SUM(pnl) as total, COUNT(*) as trades FROM earnings')
-    .first<{ total: number; trades: number }>().catch(() => null)
-  return c.json({
-    daily: rows.results ?? [],
-    total_pnl: n(total?.total),
-    total_trades: n(total?.trades),
-    ...safeRuntime(c.env),
-    ts: ts(),
-  })
+  try {
+    const [daily, summary] = await c.env.DB.batch([
+      c.env.DB.prepare(
+        `SELECT date, SUM(pnl) AS pnl,
+                SUM(SUM(pnl)) OVER (ORDER BY date ROWS UNBOUNDED PRECEDING) AS cumulative_pnl
+           FROM earnings GROUP BY date ORDER BY date DESC LIMIT 90`
+      ),
+      c.env.DB.prepare('SELECT SUM(pnl) as total, COUNT(*) as trades FROM earnings'),
+    ])
+    const total = summary.results[0] as { total: number | null; trades: number } | undefined
+    if (!total) return c.json(EARNINGS_UNAVAILABLE, 503)
+    return c.json({
+      daily: daily.results,
+      total_pnl: n(total.total),
+      total_trades: n(total.trades),
+      ...safeRuntime(c.env),
+      ts: ts(),
+    })
+  } catch {
+    return c.json(EARNINGS_UNAVAILABLE, 503)
+  }
 })
 
 app.get('/earnings/summary', async (c) => {
-  const today_row = await c.env.DB.prepare("SELECT SUM(pnl) as pnl FROM earnings WHERE date = ?").bind(day()).first<{ pnl: number }>().catch(() => null)
-  const total_row = await c.env.DB.prepare('SELECT SUM(pnl) as pnl FROM earnings').first<{ pnl: number }>().catch(() => null)
-  return c.json({
-    today_pnl:  n(today_row?.pnl),
-    total_pnl:  n(total_row?.pnl),
-    date:       day(),
-    ...safeRuntime(c.env),
-    ts: ts(),
-  })
+  const date = day()
+  try {
+    const row = await c.env.DB.prepare(
+      'SELECT SUM(CASE WHEN date = ? THEN pnl END) as today_pnl, SUM(pnl) as total_pnl FROM earnings'
+    ).bind(date).first<{ today_pnl: number | null; total_pnl: number | null }>()
+    if (!row) return c.json(EARNINGS_UNAVAILABLE, 503)
+    return c.json({
+      today_pnl: n(row.today_pnl),
+      total_pnl: n(row.total_pnl),
+      date,
+      ...safeRuntime(c.env),
+      ts: ts(),
+    })
+  } catch {
+    return c.json(EARNINGS_UNAVAILABLE, 503)
+  }
 })
 
 // ── AUDIT TRAIL ───────────────────────────────────────────────────────────────
 
 app.get('/audit', async (c) => {
-  const limit = Math.min(n(c.req.query('limit'), 100), 500)
-  const rows  = await c.env.DB.prepare('SELECT * FROM audit_trail ORDER BY timestamp DESC LIMIT ?')
-    .bind(limit).all().catch(() => ({ results: [] }))
-  return c.json({ audit: rows.results ?? [], count: (rows.results ?? []).length, ts: ts() })
+  const limit = historyReadLimit(c.req.query('limit'), 100, 500)
+  try {
+    const query = requireApiKey(c.env, c.req.raw)
+      ? 'SELECT id, event, timestamp, detail FROM audit_trail ORDER BY timestamp DESC LIMIT ?'
+      : 'SELECT id, event, timestamp FROM audit_trail ORDER BY timestamp DESC LIMIT ?'
+    const rows = await c.env.DB.prepare(query).bind(limit).all()
+    const audit = rows.results ?? []
+    return c.json({ audit, count: audit.length, ts: ts() })
+  } catch {
+    return c.json({ error: 'Audit history is unavailable.', code: 'AUDIT_STORAGE_UNAVAILABLE' }, 503)
+  }
+})
+
+// Public network metadata only. Account addresses and credit require separate certification.
+app.get('/exchange/bitget/base-funding-network', async (c) => {
+  try {
+    const network = await readBitgetBaseFundingNetwork()
+    return c.json({ provider: 'BITGET', ...network, accountAddressVerified: false })
+  } catch {
+    return c.json({ error: 'Bitget Base USDC network information is unavailable.' }, 502)
+  }
 })
 
 // ── SYSTEM CONFIG ─────────────────────────────────────────────────────────────
 
+app.use('/system/config', async (c, next) => {
+  c.header('Cache-Control', 'no-store')
+  if (!requireApiKey(c.env, c.req.raw)) return c.json({ error: 'Unauthorized', code: 401 }, 401)
+  return next()
+})
+
 app.get('/system/config', async (c) => {
-  const rows = await c.env.DB.prepare('SELECT key, value FROM system_config')
-    .all<{ key: string; value: string }>().catch(() => ({ results: [] }))
-  const config: Record<string, string> = {}
-  for (const row of rows.results ?? []) config[row.key] = row.value
-  return c.json({ config, ...safeRuntime(c.env), ts: ts() })
+  try {
+    const rows = await c.env.DB.prepare('SELECT key, value FROM system_config')
+      .all<{ key: string; value: string }>()
+    const config = Object.fromEntries((rows.results ?? []).map(({ key, value }) => [key, value]))
+    return c.json({ config, ...safeRuntime(c.env), ts: ts() })
+  } catch {
+    return c.json({ error: 'System configuration is unavailable.', code: 'SYSTEM_CONFIG_UNAVAILABLE' }, 503)
+  }
 })
 
 app.post('/system/config', async (c) => {
-  if (!requireApiKey(c.env, c.req.raw)) return c.json({ error: 'Unauthorized', code: 401 }, 401)
-  const body = await c.req.json().catch(() => ({})) as Record<string, string>
-  for (const [key, value] of Object.entries(body)) {
-    await c.env.DB.prepare(
-      'INSERT INTO system_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?, updated_at = CURRENT_TIMESTAMP'
-    ).bind(key, String(value), String(value)).run().catch(() => undefined)
+  const body: unknown = await c.req.json().catch(() => null)
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return c.json({ error: 'Expected a configuration object.', code: 'INVALID_SYSTEM_CONFIG' }, 400)
   }
-  await audit(c.env, 'system_config_update', body)
-  return c.json({ status: 'ok', updated: Object.keys(body).length, ts: ts() })
+
+  const entries = Object.entries(body)
+  if (entries.some(([key, value]) => !key.trim() || !['string', 'number', 'boolean'].includes(typeof value))) {
+    return c.json({ error: 'Configuration entries require a name and a scalar value.', code: 'INVALID_SYSTEM_CONFIG' }, 400)
+  }
+  if (entries.length === 0) return c.json({ status: 'ok', updated: 0, ts: ts() })
+
+  try {
+    const updateSql = 'INSERT INTO system_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?, updated_at = CURRENT_TIMESTAMP'
+    const writes = entries.map(([key, value]) => c.env.DB.prepare(updateSql).bind(key, String(value), String(value)))
+    await c.env.DB.batch([
+      ...writes,
+      auditStatement(c.env, 'system_config_update', { updated: entries.length }),
+    ])
+    return c.json({ status: 'ok', updated: entries.length, ts: ts() })
+  } catch {
+    return c.json({ error: 'System configuration is unavailable.', code: 'SYSTEM_CONFIG_UNAVAILABLE' }, 503)
+  }
 })
 
 // ── SAFETY BLOCKS (always 403 — hardcoded, cannot be overridden) ──────────────

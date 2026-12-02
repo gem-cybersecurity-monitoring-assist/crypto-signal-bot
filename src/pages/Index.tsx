@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { toast } from 'sonner';
 import { Header } from '@/components/dashboard/Header';
 import { RuntimeStatusStrip } from '@/components/dashboard/RuntimeStatusStrip';
@@ -18,23 +18,23 @@ import type { UserSettings } from '@/components/dashboard/SettingsModal';
 import { SignalPanel } from '@/components/dashboard/SignalPanel';
 import { SystemMetricsPanel } from '@/components/dashboard/SystemMetricsPanel';
 import { useBackendStatus, type EndpointErrors } from '@/hooks/useBackendStatus';
-import { useBackendWebSocket, type WsTickerMessage, type WsHealthMessage } from '@/hooks/useBackendWebSocket';
+import { useBackendWebSocket } from '@/hooks/useBackendWebSocket';
 import { useCryptoPrices } from '@/hooks/useCryptoPrices';
 import { useEarnings } from '@/hooks/useEarnings';
 import { useAuditTrail } from '@/hooks/useAuditTrail';
 import { useBackendMetrics } from '@/hooks/useBackendMetrics';
 import { useGuardianStatus } from '@/hooks/useGuardianStatus';
 import { usePersistedSettings } from '@/hooks/usePersistedSettings';
-import { usePortfolio } from '@/hooks/usePortfolio';
+import { describePortfolioLoadError, usePortfolio } from '@/hooks/usePortfolio';
 import { useSignalEngine } from '@/hooks/useSignalEngine';
 import { useConsole } from '@/hooks/useConsole';
 import { useMonitoring } from '@/hooks/useMonitoring';
 import { CommandConsolePanel } from '@/components/dashboard/CommandConsolePanel';
 import { MonitoringPanel } from '@/components/dashboard/MonitoringPanel';
-import { fetchBackendJson } from '@/lib/backend';
 import { SurgePanel } from '@/components/dashboard/SurgePanel';
 import { useSurgeScanner } from '@/hooks/useSurgeScanner';
 import { useAuth } from '@/context/AuthContext';
+import { useDashboardOrchestration } from '@/hooks/useDashboardOrchestration';
 
 function CertificationModeBanner() {
   return (
@@ -52,7 +52,7 @@ function DiagnosticsWarning({
   backendUrl: string;
 }) {
   const failedEndpoints: string[] = [];
-  if (endpointErrors.balanceError) failedEndpoints.push('balance');
+  if (endpointErrors.balanceError) failedEndpoints.push('portfolio valuation');
   if (endpointErrors.configError) failedEndpoints.push('config');
   if (endpointErrors.exchangeStatusError) failedEndpoints.push('exchange status');
 
@@ -70,7 +70,7 @@ function DiagnosticsWarning({
         <div className="mt-2 space-y-1 text-xs font-mono text-muted-foreground">
           <p>Backend URL: {backendUrl}</p>
           {endpointErrors.balanceError && (
-            <p>Balance error: {endpointErrors.balanceError}</p>
+            <p>Portfolio valuation error: {endpointErrors.balanceError}</p>
           )}
           {endpointErrors.configError && (
             <p>Config error: {endpointErrors.configError}</p>
@@ -150,9 +150,12 @@ const Index = () => {
     preferBackendPrices
   );
   const { guardian, isLoading: guardianLoading, refetch: refetchGuardian } = useGuardianStatus();
-  const { portfolio, isLoading: portfolioLoading, refetch: refetchPortfolio } = usePortfolio();
-  const { summary: earningsSummary, trades: earningsTrades, isLoading: earningsLoading, refetch: refetchEarnings } = useEarnings();
-  const { audit, isLoading: auditLoading, refetch: refetchAudit } = useAuditTrail();
+  const { portfolio, isLoading: portfolioLoading, error: portfolioError, refetch: refetchPortfolio } = usePortfolio();
+  const {
+    worker: workerEarnings, unavailable: earningsUnavailable, summary: earningsSummary,
+    trades: earningsTrades, isLoading: earningsLoading, refetch: refetchEarnings,
+  } = useEarnings();
+  const { audit, isLoading: auditLoading, error: auditError, refetch: refetchAudit } = useAuditTrail(30_000, operationsView === 'audit');
   const {
     status: consoleStatus, isLoading: consoleLoading, refetch: refetchConsole,
     submitTrade, toggleKillSwitch, setSignalOverride, cancelSignalOverride,
@@ -183,156 +186,24 @@ const Index = () => {
   });
   const selectedBackendSymbol = selectedCoin ? `${selectedCoin.symbol.toUpperCase()}USDT` : null;
 
-  const lastAutoTradeSig = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (
-      !settings.autoTradeEnabled ||
-      !signal ||
-      !risk ||
-      !risk.approved ||
-      !selectedCoin ||
-      health?.kill_switch_active
-    ) {
-      return;
-    }
-
-    if (systemMode === 'live') {
-      toast.warning('Auto-trade skipped: live execution is disabled. Certification controls remain enforced.', { duration: 5000 });
-      return;
-    }
-
-    const sig = `${selectedCoin.id}:${signal.direction}:${signal.regime}`;
-    if (sig === lastAutoTradeSig.current) return;
-    lastAutoTradeSig.current = sig;
-
-    const side = signal.direction === 'DOWN' ? 'SELL' : 'BUY';
-    const notional = risk.positionNotionalUsdt && risk.positionNotionalUsdt > 0
-      ? risk.positionNotionalUsdt
-      : risk.positionSize * 1000;
-    const qty = selectedCoin.price > 0
-      ? Number((notional / selectedCoin.price).toFixed(6))
-      : 0.001;
-
-    fetchBackendJson('/intent/paper', {
-      method: 'POST',
-      body: JSON.stringify({
-        symbol: `${selectedCoin.symbol.toUpperCase()}USDT`,
-        side,
-        order_type: 'MARKET',
-        quantity: Math.max(qty, 0.0001),
-        price: selectedCoin.price,
-      }),
-    })
-      .then(() => {
-        toast.info(
-          `Certification rehearsal: ${side} ${selectedCoin.symbol} (confidence ${signal.confidence}%)`,
-          { duration: 5000 }
-        );
-        refetchPortfolio();
-        refetchAudit();
-        refetchMetrics();
-        refetchStatus();
-      })
-      .catch(() => {
-        // Silently swallow — guardian, balance, or risk rejection; next poll will re-evaluate.
-      });
-  }, [
-    health?.kill_switch_active,
-    refetchAudit,
-    refetchMetrics,
-    refetchPortfolio,
-    refetchStatus,
-    risk,
-    selectedCoin,
-    settings.autoTradeEnabled,
-    signal,
-    systemMode,
-  ]);
-
-  const handleHealthUpdate = useCallback(
-    (_msg: WsHealthMessage) => {
-      refetchStatus();
-    },
-    [refetchStatus]
-  );
-
-  const handleGuardianAlert = useCallback(
-    (msg: { reason: string; kill_switch_active: boolean }) => {
-      toast.error(`Guardian alert: ${msg.reason}`, { duration: 8000 });
-      refetchStatus();
-      refetchGuardian();
-      refetchAudit();
-      refetchMetrics();
-    },
-    [refetchStatus, refetchGuardian, refetchAudit, refetchMetrics]
-  );
-
-  const handleKillSwitchChange = useCallback(() => {
-    refetchStatus();
-    refetchGuardian();
-    refetchAudit();
-    refetchMetrics();
-  }, [refetchStatus, refetchGuardian, refetchAudit, refetchMetrics]);
-
-  const handleMarketUpdate = useCallback(() => {
-    if (preferBackendPrices) {
-      refetchPrices();
-    }
-    refreshLatestSignal();
-  }, [preferBackendPrices, refetchPrices, refreshLatestSignal]);
-
-  const handleExchangeStatus = useCallback(() => {
-    refetchStatus();
-    refetchGuardian();
-    if (preferBackendPrices) {
-      refetchPrices();
-    }
-    refreshLatestSignal();
-  }, [preferBackendPrices, refetchGuardian, refetchPrices, refetchStatus, refreshLatestSignal]);
-
-  const handleOrderUpdate = useCallback(
-    (msg: { status: string; symbol: string; side: string; fill_price: number | null }) => {
-      if (msg.status === 'FILLED') {
-        toast.success(
-          `Order filled: ${msg.side} ${msg.symbol}${msg.fill_price ? ` @ ${msg.fill_price}` : ''}`
-        );
-        refetchStatus();
-        refetchPortfolio();
-        refetchEarnings();
-        refetchAudit();
-        refetchMetrics();
-        const normalizedMsgSymbol = msg.symbol.toUpperCase().replace(/(USDT|USD)$/i, '');
-        const normalizedSelectedSymbol = selectedBackendSymbol?.replace(/(USDT|USD)$/i, '');
-        if (!normalizedSelectedSymbol || normalizedMsgSymbol === normalizedSelectedSymbol) {
-          refreshLatestSignal();
-        }
-      }
-    },
-    [refetchStatus, refetchPortfolio, refetchEarnings, refetchAudit, refetchMetrics, refreshLatestSignal, selectedBackendSymbol]
-  );
-
-  const handlePortfolioActionComplete = useCallback(() => {
-    refetchStatus();
-    refetchGuardian();
-    refetchPortfolio();
-    refetchEarnings();
-    refetchAudit();
-    refetchMetrics();
-  }, [refetchStatus, refetchGuardian, refetchPortfolio, refetchEarnings, refetchAudit, refetchMetrics]);
-
-  const handleEarningsReset = useCallback(() => {
-    refetchEarnings();
-    refetchAudit();
-    refetchMetrics();
-  }, [refetchEarnings, refetchAudit, refetchMetrics]);
-
-  const handleTickerUpdate = useCallback(
-    (_msg: WsTickerMessage) => {
-      // Ticker updates are currently consumed through REST refreshes.
-    },
-    []
-  );
+  const {
+    handleHealthUpdate,
+    handleGuardianAlert,
+    handleKillSwitchChange,
+    handleMarketUpdate,
+    handleExchangeStatus,
+    handleOrderUpdate,
+    handlePortfolioActionComplete,
+    handleEarningsReset,
+    handleTickerUpdate,
+    clearAutoTradeSignature,
+  } = useDashboardOrchestration({
+    settings, signal, risk, selectedCoin, health, systemMode,
+    preferBackendPrices, selectedBackendSymbol,
+    refetchStatus, refetchGuardian, refetchPortfolio,
+    refetchEarnings, refetchAudit, refetchMetrics,
+    refetchPrices, refreshLatestSignal,
+  });
 
   const { connected: wsConnected, orderEvents, orderStreamAuthenticated } = useBackendWebSocket({
     accessToken: isDemoMode ? undefined : session?.access_token,
@@ -348,7 +219,7 @@ const Index = () => {
 
   const handleSettingsChange = (newSettings: UserSettings) => {
     setSettings(newSettings);
-    lastAutoTradeSig.current = null;
+    clearAutoTradeSignature();
     toast.success('Settings updated successfully');
   };
 
@@ -431,7 +302,7 @@ const Index = () => {
         onSelect={setSelectedSymbol}
       />
 
-      <main className="container mx-auto space-y-6 p-4 lg:space-y-8 lg:p-6">
+      <main aria-label="Certification Mode Dashboard" className="container mx-auto space-y-6 p-4 lg:space-y-8 lg:p-6">
         <RuntimeStatusStrip
           backendConnected={isConnected}
           websocketConnected={wsConnected}
@@ -562,6 +433,7 @@ const Index = () => {
             <div className="lg:col-span-8">
               <PortfolioPanel
                 portfolio={portfolio}
+                portfolioError={portfolioError}
                 isLoading={portfolioLoading}
                 selectedSymbol={selectedCoin?.symbol ?? 'BTC'}
                 selectedPrice={selectedCoin?.price ?? 0}
@@ -574,6 +446,8 @@ const Index = () => {
             </div>
             <div className="lg:col-span-4">
               <EarningsPanel
+                worker={workerEarnings}
+                unavailable={earningsUnavailable}
                 summary={earningsSummary}
                 trades={earningsTrades}
                 isLoading={earningsLoading}
@@ -641,6 +515,7 @@ const Index = () => {
               <AuditTrailPanel
                 audit={audit}
                 isLoading={auditLoading}
+                error={auditError}
                 onRefetch={refetchAudit}
               />
             )}

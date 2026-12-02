@@ -6,6 +6,10 @@ parameters:
     default: false
 
 executors:
+  node-frontend:
+    docker:
+      - image: node:24-bookworm
+
   node-worker:
     docker:
       - image: cimg/node:22.12.0
@@ -28,7 +32,7 @@ jobs:
           command: npm run verify:ci-independence
 
   frontend-build:
-    executor: node-worker
+    executor: node-frontend
     steps:
       - checkout
       - run:
@@ -83,7 +87,7 @@ jobs:
       - install-worker
       - run:
           name: Run isolated live foundation test shard
-          command: node --experimental-strip-types --test << parameters.test-files >>
+          command: node --experimental-sqlite --experimental-strip-types --test << parameters.test-files >>
 
   worker-provider-tests:
     executor: node-worker

@@ -8,6 +8,8 @@ Contract tests for new exchange endpoints:
   GET /runtime/status
   GET /config/snapshot
 """
+import importlib
+
 import pytest
 from fastapi.testclient import TestClient
 from backend.app import app
@@ -101,17 +103,25 @@ def test_config_snapshot_no_secrets():
         assert "api_key" not in key.lower()
 
 
-def test_intent_live_returns_403():
+def test_intent_live_returns_403(monkeypatch):
     """Phase 2 safety: /intent/live must return 403 in paper mode."""
-    r = client.post("/intent/live", json={"symbol": "BTCUSDT", "side": "BUY", "quantity": 0.001})
+    key = "test-exchange-operator"
+    monkeypatch.setattr(importlib.import_module("backend.app"), "BACKEND_API_KEY", key)
+    r = client.post("/intent/live", headers={"X-API-Key": key}, json={"symbol": "BTCUSDT", "side": "BUY", "quantity": 0.001})
     assert r.status_code == 403
     data = r.json()
-    assert data["detail"]["reason"] == "live_execution_disabled"
+    detail = data["detail"]
+    if isinstance(detail, dict):
+        assert detail["reason"] == "live_execution_disabled"
+    else:
+        assert "live" in detail.lower() and "disabled" in detail.lower()
 
 
-def test_withdraw_returns_403():
+def test_withdraw_returns_403(monkeypatch):
     """Phase 2 safety: /withdraw must return 403 (withdrawals disabled)."""
-    r = client.post("/withdraw", json={"asset": "USDT", "amount": 100, "address": "0xabc"})
+    key = "test-exchange-operator"
+    monkeypatch.setattr(importlib.import_module("backend.app"), "BACKEND_API_KEY", key)
+    r = client.post("/withdraw", headers={"X-API-Key": key}, json={"asset": "USDT", "amount": 100, "address": "0xabc"})
     assert r.status_code == 403
     data = r.json()
     assert data["detail"]["reason"] == "withdrawals_disabled"

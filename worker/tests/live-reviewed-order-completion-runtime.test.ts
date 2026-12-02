@@ -608,3 +608,14 @@ test('interrupted zero and partial releases reject reversal of the original rese
     } finally { db.sql.close() }
   }
 })
+
+test('an approved review cannot release after the current session audience changes', async () => {
+  const { db, coordinator } = await prepared()
+  try {
+    assert.equal(db.sql.prepare(`SELECT decision FROM live_authorization_events WHERE authorization_event_id='completion-auth'`).get()!.decision, 'ALLOW')
+    db.sql.exec(`UPDATE live_step_up_sessions SET audience='trading' WHERE step_up_session_id='completion-session'`)
+    assert.equal((await coordinator.fetch(request())).status, 403)
+    assert.equal(db.count('ledger_journals'), 1)
+    assert.equal(db.count('live_zero_fill_reservation_releases'), 0)
+  } finally { db.sql.close() }
+})

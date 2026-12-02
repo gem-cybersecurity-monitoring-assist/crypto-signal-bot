@@ -29,6 +29,7 @@ migrations=(
   001_init.sql
   002_hardened.sql
   paper/003_request_admission_counters.sql
+  paper/004_read_path_indexes.sql
   031_usage_management.sql
   032_paper_order_idempotency.sql
 )

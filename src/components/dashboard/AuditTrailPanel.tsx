@@ -44,6 +44,8 @@ type AuditEvent =
 interface AuditTrailPanelProps {
   audit: AuditTrail | null;
   isLoading?: boolean;
+  error?: boolean;
+  workerEventLimit?: number;
   onRefetch?: () => void;
 }
 
@@ -127,7 +129,7 @@ function eventIcon(kind: AuditEvent['kind']) {
   }
 }
 
-export function AuditTrailPanel({ audit, isLoading, onRefetch }: AuditTrailPanelProps) {
+export function AuditTrailPanel({ audit, isLoading, error, workerEventLimit = 10, onRefetch }: AuditTrailPanelProps) {
   const events = useMemo(() => {
     if (!audit) return [];
 
@@ -147,6 +149,29 @@ export function AuditTrailPanel({ audit, isLoading, onRefetch }: AuditTrailPanel
       <div className="cyber-card p-6 animate-pulse">
         <div className="h-6 w-40 bg-muted rounded mb-4" />
         <div className="h-28 bg-muted rounded" />
+      </div>
+    );
+  }
+
+  if (audit?.workerEvents || (error && !audit)) {
+    return (
+      <div className="cyber-card p-6">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h3 className="font-display text-sm font-semibold">Worker audit events</h3>
+          {onRefetch && <button type="button" className="text-xs text-primary" onClick={onRefetch}>Refresh</button>}
+        </div>
+        {error && <p role="status" className="mb-3 text-sm text-warning">{audit ? 'Audit refresh failed. Showing previously loaded history.' : 'Audit history is unavailable.'}</p>}
+        {audit?.workerEvents?.length === 0 && !error && <p className="text-sm text-muted-foreground">No Worker audit events recorded yet.</p>}
+        {audit?.workerEvents && (
+          <ul className="max-h-80 space-y-2 overflow-y-auto">
+            {audit.workerEvents.slice(0, workerEventLimit).map((row) => (
+              <li key={row.id} className="flex justify-between gap-3 rounded border border-border/50 p-2 font-mono text-xs">
+                <span>{row.event.replaceAll('_', ' ')}</span>
+                <time dateTime={new Date(row.timestamp * 1000).toISOString()}>{eventTimeLabel(row.timestamp)}</time>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     );
   }
@@ -175,6 +200,8 @@ export function AuditTrailPanel({ audit, isLoading, onRefetch }: AuditTrailPanel
           </button>
         )}
       </div>
+
+      {error && <p role="status" className="mb-3 text-sm text-warning">Audit refresh failed. Showing previously loaded history.</p>}
 
       <div className="grid grid-cols-4 gap-2 mb-4">
         <div className="rounded-lg bg-muted/30 px-2 py-2 text-center">

@@ -9,13 +9,18 @@ export type WorkerGuardianStatus = Partial<Omit<GuardianStatus, 'thresholds'>> &
   max_drawdown_pct?: number;
 };
 
-export function normalizeGuardianStatus(data: WorkerGuardianStatus): GuardianStatus {
+export function normalizeGuardianStatus(data: WorkerGuardianStatus | null): GuardianStatus | null {
+  if (!data || typeof data.triggered !== 'boolean') return null;
+
+  // The flat Worker response uses triggered as its global halt state.
+  // Python reports alert and global halt separately.
+  const workerHalted = 'reason' in data && typeof data.error_count === 'number' && data.triggered;
   return {
     triggered: data.triggered ?? false,
     trigger_reason: data.trigger_reason ?? data.reason ?? null,
     trigger_ts: data.trigger_ts ?? null,
-    kill_switch_active: data.kill_switch_active ?? false,
-    kill_switch_reason: data.kill_switch_reason ?? null,
+    kill_switch_active: data.kill_switch_active ?? workerHalted,
+    kill_switch_reason: data.kill_switch_reason ?? (workerHalted ? data.reason ?? null : null),
     drawdown_pct: data.drawdown_pct ?? 0,
     api_error_count: data.api_error_count ?? data.error_count ?? 0,
     failed_order_count: data.failed_order_count ?? 0,
