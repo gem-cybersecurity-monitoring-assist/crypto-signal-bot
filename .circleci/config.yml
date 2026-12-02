@@ -83,7 +83,7 @@ jobs:
       - install-worker
       - run:
           name: Run isolated live foundation test shard
-          command: node --experimental-strip-types --test << parameters.test-files >>
+          command: node --experimental-sqlite --experimental-strip-types --test << parameters.test-files >>
 
   worker-provider-tests:
     executor: node-worker
