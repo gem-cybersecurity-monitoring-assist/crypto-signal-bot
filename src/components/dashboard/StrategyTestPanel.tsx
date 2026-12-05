@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { readInfrastructureSnapshot, type InfrastructureSnapshot } from '../../lib/infrastructureApi';
+import { readStrategyRuntime, type InfrastructureSnapshot } from '../../lib/infrastructureApi';
 
 const timeFormat = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lagos', timeStyle: 'medium' });
 
@@ -24,7 +24,7 @@ export function StrategyTestPanel() {
     pending.current = true;
     setLoading(true);
     let result: InfrastructureSnapshot | null = null;
-    try { result = await readInfrastructureSnapshot(); }
+    try { result = await readStrategyRuntime(); }
     catch { /* An unverified state is shown below. */ }
     finally {
       pending.current = false;
@@ -49,14 +49,13 @@ export function StrategyTestPanel() {
       document.removeEventListener('visibilitychange', refreshVisible);
     };
   }, [refresh]);
-  const reportedFeeds = snapshot?.feeds.filter(feed => feed.integrity !== 'not_reported') ?? [];
   return (
     <section id="strategy-test" className="cyber-card scroll-mt-24 space-y-5 p-4 sm:p-6" aria-labelledby="strategy-test-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="font-mono text-xs uppercase text-primary">STRATEGY TEST · READ-ONLY · NO REAL ORDERS</p>
           <h2 id="strategy-test-title" className="mt-2 font-display text-2xl font-semibold sm:text-3xl">Buy, hold, and exit</h2>
-          <p className="mt-2 text-sm text-muted-foreground">Follow a potential trade from its first signal to a confirmed result. This test build does not move real money.</p>
+          <p className="mt-2 text-sm text-muted-foreground">Follow a potential trade from its first signal to a confirmed result. The automated strategy is being tested without using real money.</p>
         </div>
         <button className="min-h-11 rounded-md border border-border px-3 text-sm focus-visible:ring-2 focus-visible:ring-primary" type="button" disabled={loading} onClick={() => void refresh()}>
           {loading ? 'Checking…' : 'Check now'}
@@ -97,19 +96,6 @@ export function StrategyTestPanel() {
           <dd className="mt-1 text-xs text-muted-foreground">The portfolio below shows the existing certification account. It is not the result of the new strategy test.</dd>
         </div>
       </dl>
-      <details className="rounded-md border border-border px-3 pb-2">
-      <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Market feed details</summary>
-      {reportedFeeds.length > 0 ? (
-        <ul className="grid gap-2 text-sm sm:grid-cols-2">
-          {reportedFeeds.slice(0, 8).map((feed, index) => (
-            <li key={`${feed.source}/${feed.channel}/${feed.symbol}/${index}`} className="rounded-md border border-border p-3">
-              <strong>{feed.symbol}</strong> · {feed.source}<br />
-              <span className="text-muted-foreground">{feed.integrity !== 'healthy' ? 'Feed needs checking' : feed.freshness === 'green' ? 'Up to date when checked' : feed.freshness === 'amber' ? 'Updates may be delayed' : feed.freshness === 'red' ? 'Data is out of date or unreliable' : 'Data freshness not reported'}</span>
-            </li>
-          ))}
-        </ul>
-      ) : <p className="text-sm text-muted-foreground">Feed details not reported.</p>}
-      </details>
       <details className="rounded-md border border-border px-3 pb-2">
       <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">What the strategy checks</summary>
       <ol className="list-inside list-decimal space-y-1 text-sm">
