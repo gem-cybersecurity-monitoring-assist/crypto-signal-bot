@@ -426,13 +426,9 @@ const Index = () => {
         systemMode={systemMode}
       />
 
-      <PriceTicker
-        prices={prices}
-        selectedSymbol={selectedSymbol}
-        onSelect={setSelectedSymbol}
-      />
-
       <main className="container mx-auto space-y-6 p-4 lg:space-y-8 lg:p-6">
+        <StrategyTestPanel />
+        <PriceTicker prices={prices} selectedSymbol={selectedSymbol} onSelect={setSelectedSymbol} />
         <RuntimeStatusStrip
           backendConnected={isConnected}
           websocketConnected={wsConnected}
@@ -442,7 +438,6 @@ const Index = () => {
           marketDataLabel={marketDataLabel}
           riskLabel={riskLabel}
         />
-        <StrategyTestPanel />
         {error && !isConnected && (
           <div className="cyber-card p-3 border-border/40 bg-muted/20">
             <p className="text-muted-foreground font-mono text-xs">⚠ Price data: {error} — retrying…</p>
@@ -498,7 +493,7 @@ const Index = () => {
           </div>
         </section>
 
-        <section className="space-y-3">
+        <section id="market-decision" className="scroll-mt-24 space-y-3">
           <SectionHeading
             eyebrow="Primary workspace"
             title="Market Decision Deck"
@@ -541,7 +536,7 @@ const Index = () => {
           </div>
         </section>
 
-        <section className="space-y-3" aria-label="Order activity">
+        <section id="order-activity" className="scroll-mt-24 space-y-3" aria-label="Order activity">
           <SectionHeading eyebrow="Orders" title="Order activity"
             description={orderStreamAuthenticated ? 'Verified account events' : 'Authenticated order updates unavailable'} />
           <div className="rounded-lg border border-border p-4 font-mono text-sm">
@@ -554,7 +549,7 @@ const Index = () => {
           </div>
         </section>
 
-        <section className="space-y-3">
+        <section id="portfolio-results" className="scroll-mt-24 space-y-3">
           <SectionHeading
             eyebrow="Exposure"
             title="Portfolio & P&L"
