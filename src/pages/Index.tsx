@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner';
 import { Header } from '@/components/dashboard/Header';
 import { RuntimeStatusStrip } from '@/components/dashboard/RuntimeStatusStrip';
+import { StrategyTestPanel } from '@/components/dashboard/StrategyTestPanel';
 import { AIInsightCard } from '@/components/dashboard/AIInsightCard';
 import { AuditTrailPanel } from '@/components/dashboard/AuditTrailPanel';
 import { EarningsPanel } from '@/components/dashboard/EarningsPanel';
@@ -441,6 +442,7 @@ const Index = () => {
           marketDataLabel={marketDataLabel}
           riskLabel={riskLabel}
         />
+        <StrategyTestPanel />
         {error && !isConnected && (
           <div className="cyber-card p-3 border-border/40 bg-muted/20">
             <p className="text-muted-foreground font-mono text-xs">⚠ Price data: {error} — retrying…</p>
