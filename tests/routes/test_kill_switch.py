@@ -21,6 +21,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient, ASGITransport
 
+from backend.logic import context
 from backend.routes.kill_switch import router as ks_router
 from backend.services.audit.service import (
     AuditEventType,
@@ -44,8 +45,14 @@ def app() -> FastAPI:
 
 
 @pytest.fixture
-async def client(app: FastAPI):
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+async def client(app: FastAPI, monkeypatch):
+    key = "test-guardian-operator"
+    monkeypatch.setattr(context, "BACKEND_API_KEY", key)
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"X-API-Key": key},
+    ) as c:
         yield c
 
 
@@ -63,11 +70,8 @@ class TestManualActivation:
     @pytest.mark.asyncio
     async def test_activate_returns_200_and_audit_id(self, client: AsyncClient):
         _reset_guardian()
-        from backend.config.loader import AuthConfig
-        mock_auth = AuthConfig(api_key=None, auth_enabled=False)
 
         with (
-            patch("backend.routes.kill_switch.get_auth_config", return_value=mock_auth),
             patch("backend.services.guardian_bot.service._set_kill_switch_redis", new=AsyncMock()),
             patch("backend.services.guardian_bot.service._publish_guardian_event", new=AsyncMock()),
             patch("backend.services.audit.service._get_redis", new=AsyncMock(return_value=None)),
@@ -84,12 +88,9 @@ class TestManualActivation:
     @pytest.mark.asyncio
     async def test_activation_writes_to_redis(self, client: AsyncClient):
         _reset_guardian()
-        from backend.config.loader import AuthConfig
-        mock_auth = AuthConfig(api_key=None, auth_enabled=False)
         mock_redis_write = AsyncMock()
 
         with (
-            patch("backend.routes.kill_switch.get_auth_config", return_value=mock_auth),
             patch("backend.services.guardian_bot.service._set_kill_switch_redis", mock_redis_write),
             patch("backend.services.guardian_bot.service._publish_guardian_event", new=AsyncMock()),
             patch("backend.services.audit.service._get_redis", new=AsyncMock(return_value=None)),
@@ -139,11 +140,8 @@ class TestIdempotency:
     async def test_double_activation_returns_already_active(self, client: AsyncClient):
         _reset_guardian()
         guardian._kill_switch_active = True  # already active
-        from backend.config.loader import AuthConfig
-        mock_auth = AuthConfig(api_key=None, auth_enabled=False)
 
         with (
-            patch("backend.routes.kill_switch.get_auth_config", return_value=mock_auth),
             patch("backend.services.guardian_bot.service._set_kill_switch_redis", new=AsyncMock()),
             patch("backend.services.guardian_bot.service._publish_guardian_event", new=AsyncMock()),
             patch("backend.services.audit.service._get_redis", new=AsyncMock(return_value=None)),
@@ -156,11 +154,8 @@ class TestIdempotency:
     @pytest.mark.asyncio
     async def test_double_deactivation_returns_already_inactive(self, client: AsyncClient):
         _reset_guardian()
-        from backend.config.loader import AuthConfig
-        mock_auth = AuthConfig(api_key=None, auth_enabled=False)
 
         with (
-            patch("backend.routes.kill_switch.get_auth_config", return_value=mock_auth),
             patch("backend.services.audit.service._get_redis", new=AsyncMock(return_value=None)),
         ):
             resp = await client.post("/kill-switch", json={"activate": False})
@@ -236,11 +231,8 @@ class TestDeactivation:
     async def test_deactivation_returns_inactive_state(self, client: AsyncClient):
         _reset_guardian()
         guardian._kill_switch_active = True
-        from backend.config.loader import AuthConfig
-        mock_auth = AuthConfig(api_key=None, auth_enabled=False)
 
         with (
-            patch("backend.routes.kill_switch.get_auth_config", return_value=mock_auth),
             patch("backend.services.guardian_bot.service._set_kill_switch_redis", new=AsyncMock()),
             patch("backend.services.guardian_bot.service._publish_guardian_event", new=AsyncMock()),
             patch("backend.services.audit.service._get_redis", new=AsyncMock(return_value=None)),

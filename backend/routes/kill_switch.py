@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import os
+from hmac import compare_digest
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Header
@@ -31,14 +33,14 @@ router = APIRouter(tags=["kill-switch"])
 def require_operator_key(
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
 ) -> None:
-    # Prefer context.BACKEND_API_KEY (set at startup from env) so existing
-    # tests that mutate that module-level var continue to work.
-    # get_auth_config is imported above so test patches on this module resolve.
-    key = context.BACKEND_API_KEY or (get_auth_config().api_key if get_auth_config().auth_enabled else None)
+    key = context.BACKEND_API_KEY or os.environ.get("BACKEND_API_KEY", "").strip()
     if not key:
-        return
-    if not x_api_key or x_api_key != key:
-        raise HTTPException(status_code=401, detail="X-API-Key required for kill-switch control.")
+        config = get_auth_config()
+        key = config.api_key if config.auth_enabled else None
+    if not key:
+        raise HTTPException(status_code=503, detail="Guardian operator authentication is not configured.")
+    if not x_api_key or not compare_digest(x_api_key.encode(), key.encode()):
+        raise HTTPException(status_code=401, detail="X-API-Key required for Guardian control.")
 
 
 class KillSwitchRequest(BaseModel):

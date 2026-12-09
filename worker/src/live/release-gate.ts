@@ -3,6 +3,7 @@ import {
   type LiveReadinessReport,
   type ReleaseAuthorization,
 } from './domain'
+import { FIRST_MAINNET_PILOT_EXCHANGE } from './exchange-registry.ts'
 
 export interface LiveGateEnv {
   DB: D1Database
@@ -140,6 +141,7 @@ export async function evaluateLiveCandidateReadiness(
     release_id_present: configuredReleaseId.length > 0,
     release_record_found: release !== null,
     release_active: release?.status === 'ACTIVE',
+    pilot_exchange_allowed: release?.exchange === FIRST_MAINNET_PILOT_EXCHANGE,
     release_window_valid: releaseWindowValid,
     release_git_sha_matches: Boolean(release && gitSha && release.gitSha === gitSha),
     security_review_recorded: Boolean(release?.securityReviewRef),

@@ -12,7 +12,7 @@ export function useGuardianStatus(pollIntervalMs = 15000) {
       const data = await fetchBackendJson<WorkerGuardianStatus>('/guardian/status');
       setGuardian(normalizeGuardianStatus(data));
     } catch {
-      // Keep last known state on transient errors
+      setGuardian(null);
     } finally {
       setIsLoading(false);
     }

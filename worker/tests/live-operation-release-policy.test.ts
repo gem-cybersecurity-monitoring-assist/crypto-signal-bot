@@ -99,3 +99,15 @@ test('candidate artifact or enabled withdrawals cannot satisfy live release scop
     assert.equal(evaluateLiveOperationRelease(value).releaseScopeSatisfied, false)
   }
 })
+
+test('a matching BTCC release cannot authorize a first-pilot operation', () => {
+  const value = input()
+  value.exchange = 'BTCC'
+  value.release = { ...value.release!, exchange: 'BTCC' }
+  value.dailyExposure = { ...value.dailyExposure!, exchange: 'BTCC' }
+  const report = evaluateLiveOperationRelease(value)
+  assert.equal(report.checks.exchange_matches, true)
+  assert.equal(report.checks.pilot_exchange_allowed, false)
+  assert.equal(report.releaseScopeSatisfied, false)
+  assert.equal(report.executionAllowed, false)
+})

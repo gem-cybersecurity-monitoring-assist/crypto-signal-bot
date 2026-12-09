@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-const REFRESH_MS = 15_000;
+const REFRESH_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 15_000;
 
 type ReleaseManifest = {
   application?: string;
@@ -67,7 +68,8 @@ type ManagementReadiness = {
   worker?: string;
   management?: {
     route_present?: boolean;
-    identity_provider_configured?: boolean;
+    identity_provider_configured?: boolean | null;
+    preflight_status?: number | null;
     authentication_enforced?: boolean;
     status?: number | null;
     code?: string | null;
@@ -77,7 +79,7 @@ type ManagementReadiness = {
 
 type VerificationState = 'verified' | 'blocked' | 'pending';
 
-async function fetchJson<T>(path: string, signal: AbortSignal): Promise<T> {
+async function fetchJson<T>(path: string, signal: AbortSignal, acceptDegraded = false): Promise<T> {
   const response = await fetch(path, {
     method: 'GET',
     headers: { Accept: 'application/json' },
@@ -90,7 +92,12 @@ async function fetchJson<T>(path: string, signal: AbortSignal): Promise<T> {
     throw new Error(`${path} returned ${contentType || 'non-JSON content'}`);
   }
   const body = await response.json() as T;
-  if (!response.ok) {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new Error(`${path} returned unexpected JSON`);
+  }
+  const degraded = body as { ok?: unknown; generated_at?: unknown } | null;
+  if (!response.ok && !(acceptDegraded && response.status === 503
+    && degraded?.ok === false && typeof degraded.generated_at === 'string')) {
     throw new Error(`${path} returned HTTP ${response.status}`);
   }
   return body;
@@ -148,33 +155,59 @@ export default function ProductionStatus() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const activeRequest = useRef<AbortController | null>(null);
+
   const refresh = useCallback(async () => {
+    if (activeRequest.current) return;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 15_000);
+    activeRequest.current = controller;
+    const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     setLoading(true);
     try {
-      const manifest = await fetchJson<ReleaseManifest>('/release.json', controller.signal);
-      setRelease(manifest);
-      const attestationPath = manifest.attestation_path ?? '/api/release-attestation';
-      const [nextAttestation, nextManagement] = await Promise.all([
-        fetchJson<ReleaseAttestation>(attestationPath, controller.signal),
-        fetchJson<ManagementReadiness>('/api/management-readiness', controller.signal),
+      const manifestRequest = fetchJson<ReleaseManifest>('/release.json', controller.signal).then((manifest) => {
+        if (typeof manifest.canonical_frontend_url !== 'string' || !manifest.canonical_frontend_url.trim()) {
+          throw new Error('/release.json is missing the canonical frontend URL');
+        }
+        return manifest;
+      });
+      const attestationRequest = manifestRequest.catch(() => null).then((manifest) =>
+        fetchJson<ReleaseAttestation>(manifest?.attestation_path ?? '/api/release-attestation', controller.signal, true),
+      );
+      const [nextRelease, nextAttestation, nextManagement] = await Promise.allSettled([
+        manifestRequest,
+        attestationRequest,
+        fetchJson<ManagementReadiness>('/api/management-readiness', controller.signal, true),
       ]);
-      setAttestation(nextAttestation);
-      setManagement(nextManagement);
-      setError(null);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (activeRequest.current !== controller) return;
+
+      setRelease(nextRelease.status === 'fulfilled' ? nextRelease.value : null);
+      setAttestation(nextAttestation.status === 'fulfilled' ? nextAttestation.value : null);
+      setManagement(nextManagement.status === 'fulfilled' ? nextManagement.value : null);
+
+      const failures = [nextRelease, nextAttestation, nextManagement]
+        .filter((result) => result.status === 'rejected')
+        .map((result) => result.reason instanceof Error ? result.reason.message : String(result.reason));
+      setError(failures.length ? failures.join(' · ') : null);
     } finally {
       window.clearTimeout(timeout);
-      setLoading(false);
+      if (activeRequest.current === controller) {
+        activeRequest.current = null;
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void refresh();
-    const interval = window.setInterval(() => void refresh(), REFRESH_MS);
-    return () => window.clearInterval(interval);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refresh();
+    }, REFRESH_MS);
+    return () => {
+      window.clearInterval(interval);
+      const request = activeRequest.current;
+      activeRequest.current = null;
+      request?.abort();
+    };
   }, [refresh]);
 
   const invariantTotals = useMemo(() => {
@@ -184,7 +217,7 @@ export default function ProductionStatus() {
 
   const attestationState: VerificationState = loading && !attestation
     ? 'pending'
-    : attestation?.ok === true && !error
+    : attestation?.ok === true
       ? 'verified'
       : 'blocked';
   const managementState: VerificationState = loading && !management
@@ -192,11 +225,11 @@ export default function ProductionStatus() {
     : management?.ok === true
       ? 'verified'
       : 'blocked';
-  const overallState: VerificationState = attestationState === 'verified' && managementState === 'verified'
+  const frontendState: VerificationState = release ? 'verified' : loading ? 'pending' : 'blocked';
+  const releaseChecks = [frontendState, attestationState, managementState];
+  const overallState: VerificationState = releaseChecks.every((state) => state === 'verified')
     ? 'verified'
-    : attestationState === 'blocked' || managementState === 'blocked'
-      ? 'blocked'
-      : 'pending';
+    : releaseChecks.includes('blocked') ? 'blocked' : 'pending';
 
   const probes = attestation?.probes ?? [];
   const invariants = attestation?.invariants ?? [];
@@ -230,7 +263,7 @@ export default function ProductionStatus() {
                   Canonical production evidence for Vercel, the migrated Cloudflare Worker, authenticated management, storage, Guardian state, execution hierarchy and permanent paper/testnet locks.
                 </p>
                 <p className="mt-2 font-mono text-[10px] text-muted-foreground">
-                  Auto-refresh 15s · {attestation?.generated_at ? `attested ${new Date(attestation.generated_at).toLocaleString()}` : loading ? 'collecting runtime evidence…' : 'runtime evidence unavailable'}
+                  Auto-refresh 60s while visible · {attestation?.generated_at ? `Worker checked ${new Date(attestation.generated_at).toLocaleString()}` : loading ? 'collecting runtime evidence…' : 'runtime evidence unavailable'}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -245,16 +278,16 @@ export default function ProductionStatus() {
           </div>
           {error && (
             <div className="border-t border-warning/20 bg-warning/10 px-5 py-3 font-mono text-xs text-warning sm:px-6">
-              Latest refresh did not complete: {error}. Existing verified evidence is preserved while the next refresh retries.
+              Some release checks could not refresh. {error}
             </div>
           )}
         </section>
 
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <StatusTile label="Frontend" value={frontendUrl.replace('https://', '')} detail="Canonical Vercel production alias" state={release ? 'verified' : 'pending'} />
-          <StatusTile label="Backend" value={backendUrl.replace('https://', '')} detail="Migrated Cloudflare Worker" state={attestation?.worker ? 'verified' : attestationState} />
-          <StatusTile label="Execution" value={executionPrimary && executionSecondary ? `${executionPrimary.toUpperCase()} → ${executionSecondary.toUpperCase()}` : 'Checking…'} detail="BTCC primary · Bitget secondary" state={executionPrimary === 'btcc' && executionSecondary === 'bitget' ? 'verified' : attestationState} />
-          <StatusTile label="Management auth" value={management?.management?.authentication_enforced ? 'Bearer enforced' : 'Checking…'} detail={management?.management?.identity_provider_configured ? 'Supabase identity configured' : 'Identity readiness pending'} state={managementState} />
+          <StatusTile label="Frontend" value={frontendUrl.replace('https://', '')} detail="Canonical Vercel production alias" state={frontendState} />
+          <StatusTile label="Backend" value={backendUrl.replace('https://', '')} detail="Migrated Cloudflare Worker" state={attestationState} />
+          <StatusTile label="Execution" value={executionPrimary && executionSecondary ? `${executionPrimary.toUpperCase()} → ${executionSecondary.toUpperCase()}` : 'Checking…'} detail="Deployed paper routing (BTCC primary · Bitget secondary)" state={executionPrimary === 'btcc' && executionSecondary === 'bitget' ? 'verified' : attestationState} />
+          <StatusTile label="Management auth" value={management?.management?.authentication_enforced ? 'Bearer enforced' : managementState === 'blocked' ? 'Verification unavailable' : 'Checking…'} detail={management?.management?.identity_provider_configured === true ? 'Supabase identity configured' : management?.management?.identity_provider_configured === false ? 'Identity provider unavailable' : 'Identity configuration unverified'} state={managementState} />
           <StatusTile label="Invariant score" value={invariantTotals.total ? `${invariantTotals.passed}/${invariantTotals.total}` : 'Checking…'} detail="Fail-closed production contract" state={invariantTotals.total ? (invariantTotals.passed === invariantTotals.total ? 'verified' : 'blocked') : 'pending'} />
         </section>
 
@@ -295,13 +328,14 @@ export default function ProductionStatus() {
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <Badge state={managementState}>{managementState}</Badge>
                   <span className="font-mono text-xs text-foreground/80">anonymous probe HTTP {management?.management?.status ?? '…'} {management?.management?.code ?? ''}</span>
+                  {management?.management?.preflight_status != null && <span className="font-mono text-xs text-foreground/80">preflight HTTP {management.management.preflight_status}</span>}
                 </div>
                 <p className="mt-2 text-[11px] text-muted-foreground">A 401 UNAUTHENTICATED response is the expected healthy anonymous posture: the route exists, Supabase is configured, and bearer authentication is enforced.</p>
               </div>
               <div className="rounded-lg border border-border/60 bg-muted/30 p-4 sm:col-span-2 lg:col-span-1 xl:col-span-2">
                 <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Public market data</p>
                 <p className="mt-2 font-display text-lg uppercase text-primary">{release?.market_data_public_exchange ?? 'checking'}</p>
-                <p className="mt-1 text-[11px] text-muted-foreground">Read-only data source; execution authority remains BTCC → Bitget.</p>
+                <p className="mt-1 text-[11px] text-muted-foreground">Read-only market data source for the deployed paper runtime.</p>
               </div>
             </div>
           </div>

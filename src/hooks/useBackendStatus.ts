@@ -66,19 +66,7 @@ export interface BackendExchangeStatus {
   source: string;
 }
 
-interface BalanceResponse {
-  balances?: Record<string, number>;
-  positions?: Record<string, number>;
-  balance_usdt?: number | string;
-  free?: number | string;
-  total?: number | string;
-}
-
 interface PortfolioSummaryResponse {
-  cash_balance?: number | string;
-  balance_usdt?: number | string;
-  cash_usdt?: number | string;
-  equity?: number | string;
   equity_usdt?: number | string;
 }
 
@@ -142,7 +130,7 @@ function normalizeConfig(raw: Partial<BackendConfig> & Record<string, unknown>):
     trading_mode: String(raw.trading_mode ?? raw.mode ?? 'paper'),
     network: String(raw.network ?? 'testnet'),
     adapter: String(raw.adapter ?? raw.market_data_source ?? 'coinbase_public'),
-    auth_enabled: Boolean(raw.auth_enabled ?? false),
+    auth_enabled: raw.auth_enabled === true,
     rate_limit_rpm: numberOr(raw.rate_limit_rpm, 60),
     paper_use_live_market_data: Boolean(raw.paper_use_live_market_data ?? raw.market_data_source ?? true),
   };
@@ -196,9 +184,8 @@ export function useBackendStatus(pollIntervalMs = 30000): UseBackendStatusResult
       exchangeStatusError: null,
     };
 
-    const [healthResult, balanceResult, configResult, exchangeResult, portfolioResult] = await Promise.allSettled([
+    const [healthResult, configResult, exchangeResult, portfolioResult] = await Promise.allSettled([
       fetchBackendJson<BackendHealth>(PAPER_DASHBOARD_ROUTES.health),
-      fetchBackendJson<BalanceResponse>(PAPER_DASHBOARD_ROUTES.portfolioBalance),
       fetchBackendJson<Record<string, unknown>>(PAPER_DASHBOARD_ROUTES.runtimeStatus),
       fetchBackendJson<Record<string, unknown>>(PAPER_DASHBOARD_ROUTES.exchangeStatus),
       fetchBackendJson<PortfolioSummaryResponse>(PAPER_DASHBOARD_ROUTES.portfolioSummary),
@@ -207,9 +194,12 @@ export function useBackendStatus(pollIntervalMs = 30000): UseBackendStatusResult
     if (healthResult.status === 'fulfilled') {
       const normalized = normalizeHealth(healthResult.value);
       setHealth(normalized);
-      setIsConnected(normalized.status === 'ok' || normalized.status === 'healthy' || normalized.status === 'unknown');
-      setError(null);
-      setLastSuccessfulHealthAt(new Date());
+      const healthy = normalized.status === 'ok' || normalized.status === 'healthy';
+      const healthError = healthy ? null : `Paper API health reported ${normalized.status}.`;
+      setIsConnected(healthy);
+      setError(healthError);
+      newErrors.healthError = healthError;
+      if (healthy) setLastSuccessfulHealthAt(new Date());
     } else {
       const healthErr = healthResult.reason instanceof Error
         ? healthResult.reason.message
@@ -220,27 +210,17 @@ export function useBackendStatus(pollIntervalMs = 30000): UseBackendStatusResult
     }
 
     if (portfolioResult.status === 'fulfilled') {
-      const balance = firstNumber(
-        portfolioResult.value.cash_balance,
-        portfolioResult.value.balance_usdt,
-        portfolioResult.value.cash_usdt,
-        portfolioResult.value.equity,
-        portfolioResult.value.equity_usdt,
-      );
-      if (balance !== null) setPaperBalance(balance);
-    } else if (balanceResult.status === 'fulfilled') {
-      const rawUsdt = firstNumber(
-        balanceResult.value?.balances?.USDT,
-        balanceResult.value?.balance_usdt,
-        balanceResult.value?.free,
-        balanceResult.value?.total,
-      );
-      if (rawUsdt !== null) setPaperBalance(rawUsdt);
+      const equity = firstNumber(portfolioResult.value.equity_usdt);
+      setPaperBalance(equity);
+      if (equity === null) {
+        newErrors.balanceError = 'Worker portfolio summary did not report equity_usdt.';
+      }
     } else {
-      const balErr = balanceResult.reason instanceof Error
-        ? balanceResult.reason.message
-        : 'Failed to fetch balance';
-      newErrors.balanceError = balErr;
+      setPaperBalance(null);
+      const valuationError = portfolioResult.reason instanceof Error
+        ? portfolioResult.reason.message
+        : 'Failed to fetch portfolio valuation';
+      newErrors.balanceError = valuationError;
     }
 
     if (configResult.status === 'fulfilled') {

@@ -139,12 +139,12 @@ async function appendExecutionMetadata(response: Response, env: RuntimeEnv): Pro
   })
 }
 
-function initializationFailure(error: unknown): Response {
+function initializationFailure(): Response {
   return Response.json({
     status: 'degraded',
     error: 'Database schema initialization failed',
     code: 'DATABASE_SCHEMA_INITIALIZATION_FAILED',
-    detail: error instanceof Error ? error.message : String(error),
+
   }, { status: 503 })
 }
 
@@ -363,13 +363,18 @@ export default {
     env: RuntimeEnv,
     ctx: ExecutionContext,
   ): Promise<Response> {
+    const url = new URL(request.url)
+    if (url.pathname.startsWith('/v1/management/')) {
+      return worker.fetch(request, env, ctx)
+    }
+
     try {
       await ensurePaperSchema(env)
     } catch (error) {
-      return initializationFailure(error)
+      console.error('Paper database schema initialization failed', error)
+      return initializationFailure()
     }
 
-    const url = new URL(request.url)
     if (request.method === 'GET' && url.pathname === '/operator/paper-demo/e7d98447') {
       return handleOneShotPaperDemo(request, env, ctx)
     }

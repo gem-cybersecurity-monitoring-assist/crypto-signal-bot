@@ -2,82 +2,63 @@ const WORKER = 'https://crypto-signal-bot-api.analyzer-d94.workers.dev';
 const CANONICAL_FRONTEND_ORIGIN = 'https://crypto-signal-bot-indol.vercel.app';
 const REQUEST_TIMEOUT_MS = 8000;
 
-function safeError(error) {
-  return error instanceof Error ? error.message : String(error);
+const PUBLIC_MANAGEMENT_CODES = new Set([
+  'AUTH_PROVIDER_UNCONFIGURED',
+  'DATABASE_SCHEMA_INITIALIZATION_FAILED',
+  'DEPENDENCY_UNAVAILABLE',
+  'METHOD_NOT_ALLOWED',
+  'RATE_LIMITED',
+  'UNAUTHENTICATED',
+]);
+
+function permittedOrigin(response) {
+  const origin = response?.headers.get('access-control-allow-origin');
+  return origin === CANONICAL_FRONTEND_ORIGIN || origin === '*' ? origin : null;
 }
 
 async function probeManagement() {
   const startedAt = Date.now();
-  try {
-    const [response, preflight] = await Promise.all([
-      fetch(`${WORKER}/v1/management/me`, {
-        method: 'GET',
-        headers: {
-          accept: 'application/json',
-          origin: CANONICAL_FRONTEND_ORIGIN,
-        },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        redirect: 'error',
-        cache: 'no-store',
-      }),
-      fetch(`${WORKER}/v1/management/me`, {
-        method: 'OPTIONS',
-        headers: {
-          origin: CANONICAL_FRONTEND_ORIGIN,
-          'access-control-request-method': 'GET',
-          'access-control-request-headers': 'authorization,x-request-id',
-        },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        redirect: 'error',
-        cache: 'no-store',
-      }),
-    ]);
+  const [getResult, preflightResult] = await Promise.allSettled([
+    fetch(`${WORKER}/v1/management/me`, {
+      method: 'GET',
+      headers: { accept: 'application/json', origin: CANONICAL_FRONTEND_ORIGIN },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      redirect: 'error',
+      cache: 'no-store',
+    }).then(async (response) => ({ response, body: await response.json().catch(() => null) })),
+    fetch(`${WORKER}/v1/management/me`, {
+      method: 'OPTIONS',
+      headers: {
+        origin: CANONICAL_FRONTEND_ORIGIN,
+        'access-control-request-method': 'GET',
+        'access-control-request-headers': 'authorization,x-request-id',
+      },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      redirect: 'error',
+      cache: 'no-store',
+    }),
+  ]);
 
-    const text = await response.text();
-    let body = null;
-    try {
-      body = text ? JSON.parse(text) : null;
-    } catch {
-      body = null;
-    }
+  const { response, body } = getResult.status === 'fulfilled' ? getResult.value : {};
+  const preflight = preflightResult.status === 'fulfilled' ? preflightResult.value : null;
+  const code = PUBLIC_MANAGEMENT_CODES.has(body?.code) ? body.code : null;
+  const authEnforced = response?.status === 401 && code === 'UNAUTHENTICATED';
+  const allowOrigin = permittedOrigin(response);
+  const preflightAllowOrigin = permittedOrigin(preflight);
 
-    const code = typeof body?.code === 'string' ? body.code : null;
-    const routePresent = response.status !== 404;
-    const providerConfigured = routePresent && !(response.status === 503 && code === 'AUTH_PROVIDER_UNCONFIGURED');
-    const authEnforced = response.status === 401 && code === 'UNAUTHENTICATED';
-    const allowOrigin = response.headers.get('access-control-allow-origin');
-    const preflightAllowOrigin = preflight.headers.get('access-control-allow-origin');
-    const corsAllowed = (allowOrigin === CANONICAL_FRONTEND_ORIGIN || allowOrigin === '*')
-      && preflight.status === 204
-      && (preflightAllowOrigin === CANONICAL_FRONTEND_ORIGIN || preflightAllowOrigin === '*');
-
-    return {
-      route_present: routePresent,
-      identity_provider_configured: providerConfigured,
-      authentication_enforced: authEnforced,
-      canonical_cors_allowed: corsAllowed,
-      status: response.status,
-      code,
-      latency_ms: Date.now() - startedAt,
-      content_type: response.headers.get('content-type') ?? null,
-      access_control_allow_origin: allowOrigin,
-      preflight_status: preflight.status,
-      preflight_allow_origin: preflightAllowOrigin,
-      body: body && typeof body === 'object' ? body : undefined,
-      text: body ? undefined : text.slice(0, 220),
-    };
-  } catch (error) {
-    return {
-      route_present: false,
-      identity_provider_configured: false,
-      authentication_enforced: false,
-      canonical_cors_allowed: false,
-      status: null,
-      code: null,
-      latency_ms: Date.now() - startedAt,
-      error: safeError(error),
-    };
-  }
+  return {
+    route_present: response?.status === 404 ? false : code !== null ? true : null,
+    identity_provider_configured: authEnforced ? true : code === 'AUTH_PROVIDER_UNCONFIGURED' ? false : null,
+    authentication_enforced: authEnforced,
+    canonical_cors_allowed: Boolean(allowOrigin && preflight?.status === 204 && preflightAllowOrigin),
+    status: response?.status ?? null,
+    code,
+    latency_ms: Date.now() - startedAt,
+    content_type: response?.headers.get('content-type')?.includes('application/json') ? 'application/json' : null,
+    access_control_allow_origin: allowOrigin,
+    preflight_status: preflight?.status ?? null,
+    preflight_allow_origin: preflightAllowOrigin,
+  };
 }
 
 export default async function handler(req, res) {
@@ -92,8 +73,8 @@ export default async function handler(req, res) {
   }
 
   const management = await probeManagement();
-  const ok = management.route_present
-    && management.identity_provider_configured
+  const ok = management.route_present === true
+    && management.identity_provider_configured === true
     && management.authentication_enforced
     && management.canonical_cors_allowed;
 

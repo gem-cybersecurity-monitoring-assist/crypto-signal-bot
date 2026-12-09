@@ -52,7 +52,8 @@ def _reset_runtime_state() -> None:
 
 def test_strategy_scope_can_be_activated_and_blocks_matching_strategy_intent():
     _reset_runtime_state()
-    client = TestClient(app)
+    context_module.BACKEND_API_KEY = "guardian-test-only"
+    client = TestClient(app, headers={"X-API-Key": "guardian-test-only"})
 
     response = client.post(
         "/kill-switch/scope",
@@ -90,7 +91,8 @@ def test_strategy_scope_can_be_activated_and_blocks_matching_strategy_intent():
 
 def test_strategy_scope_can_be_deactivated():
     _reset_runtime_state()
-    client = TestClient(app)
+    context_module.BACKEND_API_KEY = "guardian-test-only"
+    client = TestClient(app, headers={"X-API-Key": "guardian-test-only"})
 
     client.post(
         "/kill-switch/scope",
@@ -111,7 +113,8 @@ def test_strategy_scope_can_be_deactivated():
 
 def test_venue_scope_can_be_activated_and_blocks_matching_venue_intent():
     _reset_runtime_state()
-    client = TestClient(app)
+    context_module.BACKEND_API_KEY = "guardian-test-only"
+    client = TestClient(app, headers={"X-API-Key": "guardian-test-only"})
 
     response = client.post(
         "/kill-switch/scope",

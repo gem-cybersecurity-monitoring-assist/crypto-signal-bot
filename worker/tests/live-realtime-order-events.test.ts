@@ -4,13 +4,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { readAuthorizedOrderEvents, type RealtimeReadPrincipal } from '../src/routes/realtime-order-events.ts'
 
-function fixture() {
+function fixture(includeBtcc = false) {
   const db = new DatabaseSync(':memory:')
   db.exec(readFileSync(new URL('../migrations/007_live_exchange_projections.sql', import.meta.url), 'utf8'))
   const now = '2026-10-04T00:00:00.000Z'
-  for (const id of ['account-a', 'account-b']) {
+  for (const id of ['account-a', 'account-b', ...(includeBtcc ? ['account-c'] : [])]) {
     db.prepare(`INSERT INTO live_exchange_accounts (exchange_account_id, exchange_name, external_account_ref_hash)
-      VALUES (?, 'BITGET', ?)`).run(id, id)
+      VALUES (?, ?, ?)`).run(id, id === 'account-c' ? 'BTCC' : 'BITGET', id)
     db.prepare(`INSERT INTO live_orders (internal_order_id, exchange_account_id, product_id, side, order_type,
       state, requested_base_quantity, configuration_version, created_at, updated_at)
       VALUES (?, ?, 'BTC-USDT', 'BUY', 'LIMIT', 'FILLED', '0.01', 'v1', ?, ?)`).run(`order-${id}`, id, now, now)
@@ -71,4 +71,15 @@ test('invalid replay cursors fail closed', async () => {
     await assert.rejects(readAuthorizedOrderEvents(f.DB, f.principal, cursor, f.now), /cursor/)
   }
   f.db.close()
+})
+test('exchange-scoped grants exclude other exchanges even with historical events', async () => {
+  const f = fixture(true)
+  try {
+    for (const [scopeKey, expectedIds] of [['BITGET', ['account-a', 'account-b']], ['BTCC', ['account-c']]] as const) {
+      const principal: RealtimeReadPrincipal = { ...f.principal, roles: [{ ...f.principal.roles[0]!, scopeType: 'EXCHANGE', scopeKey }] }
+      const events = await readAuthorizedOrderEvents(f.DB, principal, 0, f.now)
+      assert.equal(events.length, expectedIds.length * 11)
+      assert.deepEqual([...new Set(events.map(event => event.account_id))].sort(), [...expectedIds])
+    }
+  } finally { f.db.close() }
 })

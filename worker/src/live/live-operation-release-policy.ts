@@ -1,4 +1,5 @@
 import { addDecimal, asDecimalString, compareDecimal } from './decimal.ts'
+import { FIRST_MAINNET_PILOT_EXCHANGE } from './exchange-registry.ts'
 
 /** Persisted release evidence, loaded by a trusted coordinator, never request body data. */
 export interface OperationReleaseEvidence {
@@ -80,6 +81,7 @@ export function evaluateLiveOperationRelease(input: LiveOperationReleaseInput) {
     frontend_deployment_matches: present(runtime.frontendDeploymentId) && release?.frontendDeploymentId === runtime.frontendDeploymentId,
     schema_matches: present(runtime.schemaVersion) && release?.schemaVersion === runtime.schemaVersion,
     exchange_matches: ['BITGET', 'BTCC'].includes(input.exchange) && release?.exchange === input.exchange,
+    pilot_exchange_allowed: input.exchange === FIRST_MAINNET_PILOT_EXCHANGE,
     account_matches: /^[a-f0-9]{64}$/.test(input.accountRefHash) && release?.accountRefHash === input.accountRefHash,
     product_allowed: /^[A-Z0-9]+-[A-Z0-9]+$/.test(input.productId)
       && Array.isArray(release?.allowedProducts) && release.allowedProducts.includes(input.productId),

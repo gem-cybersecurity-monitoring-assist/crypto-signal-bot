@@ -48,3 +48,19 @@ test('smoke handles failed requests without leaking provider error messages', ()
   assert.doesNotMatch(result.stdout + result.stderr, /FAKE_PROVIDER_SECRET/)
   assert.match(result.stdout, /FAIL GET \/healthz/)
 })
+
+test('each runtime safety lock is required independently', () => {
+  const safe = { trading_mode: 'paper', exchange_mode: 'paper', network: 'testnet',
+    allow_mainnet: false, live_trading_enabled: false, withdrawals_enabled: false,
+    execution_exchange_primary: 'btcc', execution_exchange_secondary: 'bitget' }
+  // The mock only supplies a runtime-shaped body; unrelated routes may fail.
+  assert.match(runSmoke(safe).stdout, /PASS GET \/runtime\/status/)
+  for (const field of ['allow_mainnet', 'live_trading_enabled', 'withdrawals_enabled']) {
+    for (const value of [true, undefined]) {
+      const result = runSmoke({ ...safe, [field]: value })
+      assert.equal(result.status, 1)
+      assert.match(result.stdout, /FAIL GET \/runtime\/status/, `${field}=${value}`)
+      assert.doesNotMatch(result.stdout, /PASS GET \/runtime\/status/)
+    }
+  }
+})
