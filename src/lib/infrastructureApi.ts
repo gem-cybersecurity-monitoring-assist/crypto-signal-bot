@@ -263,8 +263,8 @@ function createUnavailableSnapshot(baseUrl: string | null, error: string): Infra
   return snapshot;
 }
 
-async function readV2Snapshot(baseUrl: string): Promise<InfrastructureSnapshot> {
-  const result = await fetchJson(baseUrl, '/v2/infrastructure/status');
+async function readV2Snapshot(baseUrl: string, path = '/v2/infrastructure/status'): Promise<InfrastructureSnapshot> {
+  const result = await fetchJson(baseUrl, path);
   const runtime = parseRuntime(asRecord(result.runtime));
   const guardian = parseGuardian(asRecord(result.guardian));
   const fastPathRecord = asRecord(result.fast_path);
@@ -288,7 +288,9 @@ async function readV2Snapshot(baseUrl: string): Promise<InfrastructureSnapshot> 
       queueStatus: normalizeCapability(projections.queue_status),
       projectionLagMs: readNumber(projections, ['projection_lag_ms']),
     },
-    paperSafetyOk: isPaperSafetyOk(runtime),
+    paperSafetyOk: isPaperSafetyOk(runtime)
+      && ['allow_mainnet', 'live_trading_enabled', 'withdrawals_enabled']
+        .every((field) => asRecord(result.runtime)[field] === false),
     gaps: [],
     error: null,
   };
@@ -359,5 +361,14 @@ export async function readInfrastructureSnapshot(): Promise<InfrastructureSnapsh
       const message = error instanceof Error ? error.message : 'Backend infrastructure status is unavailable';
       return createUnavailableSnapshot(baseUrl, message);
     }
+  }
+}
+
+/** Automatic read-only status check via the dashboard's own deployment. */
+export async function readStrategyRuntime(): Promise<InfrastructureSnapshot> {
+  try {
+    return await readV2Snapshot('', '/api/strategy-runtime');
+  } catch {
+    return createUnavailableSnapshot(null, 'The strategy runtime did not report a verified status');
   }
 }

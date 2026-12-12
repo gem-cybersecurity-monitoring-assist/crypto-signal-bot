@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner';
 import { Header } from '@/components/dashboard/Header';
 import { RuntimeStatusStrip } from '@/components/dashboard/RuntimeStatusStrip';
+import { StrategyTestPanel } from '@/components/dashboard/StrategyTestPanel';
 import { AIInsightCard } from '@/components/dashboard/AIInsightCard';
 import { AuditTrailPanel } from '@/components/dashboard/AuditTrailPanel';
 import { EarningsPanel } from '@/components/dashboard/EarningsPanel';
@@ -425,13 +426,9 @@ const Index = () => {
         systemMode={systemMode}
       />
 
-      <PriceTicker
-        prices={prices}
-        selectedSymbol={selectedSymbol}
-        onSelect={setSelectedSymbol}
-      />
-
       <main className="container mx-auto space-y-6 p-4 lg:space-y-8 lg:p-6">
+        <StrategyTestPanel />
+        <PriceTicker prices={prices} selectedSymbol={selectedSymbol} onSelect={setSelectedSymbol} />
         <RuntimeStatusStrip
           backendConnected={isConnected}
           websocketConnected={wsConnected}
@@ -496,7 +493,7 @@ const Index = () => {
           </div>
         </section>
 
-        <section className="space-y-3">
+        <section id="market-decision" className="scroll-mt-24 space-y-3">
           <SectionHeading
             eyebrow="Primary workspace"
             title="Market Decision Deck"
@@ -539,7 +536,7 @@ const Index = () => {
           </div>
         </section>
 
-        <section className="space-y-3" aria-label="Order activity">
+        <section id="order-activity" className="scroll-mt-24 space-y-3" aria-label="Order activity">
           <SectionHeading eyebrow="Orders" title="Order activity"
             description={orderStreamAuthenticated ? 'Verified account events' : 'Authenticated order updates unavailable'} />
           <div className="rounded-lg border border-border p-4 font-mono text-sm">
@@ -552,7 +549,7 @@ const Index = () => {
           </div>
         </section>
 
-        <section className="space-y-3">
+        <section id="portfolio-results" className="scroll-mt-24 space-y-3">
           <SectionHeading
             eyebrow="Exposure"
             title="Portfolio & P&L"
