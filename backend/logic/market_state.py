@@ -2,6 +2,7 @@
 
 import time
 from typing import Any, Dict, Optional
+from backend.logic.liquidity_flow_guard import score_liquidity_flow
 from backend.logic.risk import compute_risk_score, risk_gate
 from backend.logic.signals import build_signal
 from backend.models_core import Features
@@ -67,6 +68,7 @@ def build_market_state_result(
     volatility_sensitivity: float = 0.5,
     position_size_fraction: float = 0.1,
     market_data_source: str = "synthetic",
+    liquidity_flow: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     features, microstructure = _derive_market_features(
         change24h=change24h,
@@ -82,9 +84,33 @@ def build_market_state_result(
     decision = risk_gate(signal, effective_risk_score, base_fraction=position_size_fraction)
     reasoning = decision.reason
 
+    # Liquidity Flow Guard: hostile flow blocks, watch downgrades to HOLD,
+    # favourable confirms. Unknown data = watch verdict, never a guess.
+    # Enforcement applies when flow data is supplied; with no flow data the
+    # watch verdict is reported and the existing decision is preserved
+    # (backward-compatible API behaviour).
+    flow_input = dict(liquidity_flow) if liquidity_flow else {}
+    flow_input.setdefault("priceChangePct", change24h)
+    liquidity = score_liquidity_flow(flow_input)
+    liquidity_supplied = liquidity_flow is not None
+    guard_blocks = liquidity_supplied and liquidity["verdict"] != "trade"
+    if liquidity_supplied:
+        if liquidity["verdict"] == "trade":
+            reasoning = (
+                f"{reasoning}. Liquidity Flow Guard confirms "
+                f"(score {liquidity['score']}): {'; '.join(liquidity['reasons'])}"
+            )
+        else:
+            reasoning = (
+                f"{reasoning}. Liquidity Flow Guard {liquidity['verdict']} "
+                f"(score {liquidity['score']}): {'; '.join(liquidity['reasons'])}"
+                " — signal downgraded to HOLD"
+            )
+
     from backend.logic import context
     if context.kill_switch_active:
         reasoning = f"{reasoning}. Trading halted: {context.kill_switch_reason or 'kill switch active'}"
+    blocked = context.kill_switch_active or guard_blocks
     return {
         "symbol": symbol.upper(),
         "price": price,
@@ -96,10 +122,17 @@ def build_market_state_result(
         },
         "risk": {
             "score": int(round(effective_risk_score)),
-            "decision": decision.intent,
-            "approved": decision.approved and not context.kill_switch_active,
-            "positionSize": decision.size_fraction if not context.kill_switch_active else 0.0,
+            "decision": "HOLD" if guard_blocks else decision.intent,
+            "approved": decision.approved and not blocked,
+            "positionSize": decision.size_fraction if not blocked else 0.0,
             "reasoning": reasoning,
+        },
+        "liquidityFlow": {
+            "verdict": liquidity["verdict"],
+            "score": liquidity["score"],
+            "reasons": liquidity["reasons"],
+            "dataSupplied": liquidity_supplied,
+            "enforced": liquidity_supplied,
         },
         "microstructure": microstructure,
         "backend": {
